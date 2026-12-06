@@ -1,0 +1,33 @@
+from plaid.api import plaid_api
+from plaid.configuration import Configuration
+from plaid.api_client import ApiClient
+from plaid.model.link_token_create_request import LinkTokenCreateRequest
+from plaid.model.products import Products
+from plaid.model.country_code import CountryCode
+
+import os
+
+configuration = Configuration(
+    host="https://sandbox.plaid.com",
+    api_key={
+        "clientId": os.getenv("PLAID_CLIENT_ID"),
+        "secret": os.getenv("PLAID_SECRET"),
+    }
+)
+
+api_client = ApiClient(configuration)
+client = plaid_api.PlaidApi(api_client)
+
+
+def create_link_token():
+    request = LinkTokenCreateRequest(
+        user={"client_user_id": "victor"},
+        client_name="AI Finance Assistant",
+        products=[Products("transactions")],
+        country_codes=[CountryCode("US")],
+        language="en"
+    )
+
+    response = client.link_token_create(request)
+
+    return response.to_dict()

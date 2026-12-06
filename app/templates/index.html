@@ -21,11 +21,25 @@
             const handler = Plaid.create({
                 token: data.link_token,
 
-                onSuccess: function(public_token, metadata) {
-                    alert("Bank Connected!");
+                onSuccess: async function(public_token, metadata) {
+                   const response = await fetch(
+    '/exchange-public-token',
+    {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            public_token: public_token
+        })
+    }
+);
 
-                    console.log(public_token);
-                    console.log(metadata);
+const result = await response.json();
+
+alert("Access Token Created!");
+
+console.log(result);
                 },
 
                 onExit: function(err, metadata) {

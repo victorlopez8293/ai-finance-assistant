@@ -4,6 +4,7 @@ from plaid.api_client import ApiClient
 from plaid.model.link_token_create_request import LinkTokenCreateRequest
 from plaid.model.products import Products
 from plaid.model.country_code import CountryCode
+from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
 
 import os
 
@@ -20,6 +21,7 @@ client = plaid_api.PlaidApi(api_client)
 
 
 def create_link_token():
+
     request = LinkTokenCreateRequest(
         user={"client_user_id": "victor"},
         client_name="AI Finance Assistant",
@@ -29,5 +31,16 @@ def create_link_token():
     )
 
     response = client.link_token_create(request)
+
+    return response.to_dict()
+
+
+def exchange_public_token(public_token):
+
+    request = ItemPublicTokenExchangeRequest(
+        public_token=public_token
+    )
+
+    response = client.item_public_token_exchange(request)
 
     return response.to_dict()

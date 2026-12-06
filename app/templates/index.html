@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Finance Assistant</title>
+</head>
+<body>
+
+    <h1>AI Finance Assistant</h1>
+
+    <button onclick="connectBank()">
+        Connect Bank
+    </button>
+
+    <script>
+        async function connectBank() {
+            const response = await fetch('/create-link-token');
+            const data = await response.json();
+
+            alert("Link Token Created!");
+            console.log(data);
+        }
+    </script>
+
+</body>
+</html>

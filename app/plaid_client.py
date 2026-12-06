@@ -5,6 +5,7 @@ from plaid.model.link_token_create_request import LinkTokenCreateRequest
 from plaid.model.products import Products
 from plaid.model.country_code import CountryCode
 from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
+from plaid.model.accounts_get_request import AccountsGetRequest
 
 import os
 
@@ -42,5 +43,15 @@ def exchange_public_token(public_token):
     )
 
     response = client.item_public_token_exchange(request)
+
+    return response.to_dict()
+
+def get_accounts(access_token):
+
+    request = AccountsGetRequest(
+        access_token=access_token
+    )
+
+    response = client.accounts_get(request)
 
     return response.to_dict()

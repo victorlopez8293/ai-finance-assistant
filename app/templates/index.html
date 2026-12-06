@@ -2,6 +2,7 @@
 <html>
 <head>
     <title>AI Finance Assistant</title>
+    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
 </head>
 <body>
 
@@ -13,11 +14,26 @@
 
     <script>
         async function connectBank() {
+
             const response = await fetch('/create-link-token');
             const data = await response.json();
 
-            alert("Link Token Created!");
-            console.log(data);
+            const handler = Plaid.create({
+                token: data.link_token,
+
+                onSuccess: function(public_token, metadata) {
+                    alert("Bank Connected!");
+
+                    console.log(public_token);
+                    console.log(metadata);
+                },
+
+                onExit: function(err, metadata) {
+                    console.log(err);
+                }
+            });
+
+            handler.open();
         }
     </script>
 

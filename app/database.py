@@ -96,3 +96,23 @@ def get_recent_transactions():
     conn.close()
 
     return results
+
+def get_transactions_by_category(category):
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    SELECT merchant,
+           amount,
+           transaction_date
+    FROM transactions
+    WHERE category = ?
+    ORDER BY transaction_date DESC
+    """, (category,))
+
+    results = cursor.fetchall()
+
+    conn.close()
+
+    return results

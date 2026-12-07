@@ -3,6 +3,8 @@
 <head>
     <title>AI Finance Assistant</title>
 
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -44,6 +46,11 @@
             box-shadow: 0 2px 8px rgba(0,0,0,.08);
         }
 
+        .chart-container {
+            width: 400px;
+            margin: auto;
+        }
+
         ul {
             padding-left: 20px;
         }
@@ -52,9 +59,17 @@
             margin-bottom: 10px;
         }
 
+        .category-item {
+            cursor: pointer;
+        }
+
+        .category-item:hover {
+            color: #2563eb;
+        }
+
         .transaction-date {
             color: gray;
-            font-size: 0.9rem;
+            font-size: .9rem;
         }
     </style>
 </head>
@@ -89,18 +104,34 @@
 </div>
 
 <div class="card">
-    <h2>Spending By Category</h2>
 
-    <ul id="categories"></ul>
+    <h2>Spending Breakdown</h2>
+
+    <div class="chart-container">
+        <canvas id="spendingChart"></canvas>
+    </div>
+
 </div>
 
 <div class="card">
+
+    <h2>Spending By Category</h2>
+
+    <ul id="categories"></ul>
+
+</div>
+
+<div class="card">
+
     <h2>Recent Transactions</h2>
 
     <ul id="transactions"></ul>
+
 </div>
 
 <script>
+
+let categoryChart = null;
 
 async function loadDashboard() {
 
@@ -111,6 +142,9 @@ async function loadDashboard() {
         await response.json();
 
     let total = 0;
+
+    const labels = [];
+    const amounts = [];
 
     const categories =
         document.getElementById('categories');
@@ -123,18 +157,27 @@ async function loadDashboard() {
 
     data.forEach(item => {
 
-        total += Math.abs(item.amount);
+        const amount =
+            Math.abs(item.amount);
 
-        const category =
+        total += amount;
+
+        const categoryLabel =
             item.category.replaceAll(
                 '_',
                 ' '
             );
 
+        labels.push(categoryLabel);
+        amounts.push(amount);
+
         categories.innerHTML += `
-            <li>
-                <strong>${category}</strong>
-                - $${Math.abs(item.amount).toFixed(2)}
+            <li
+                class="category-item"
+                onclick="loadCategoryTransactions('${item.category}')"
+            >
+                <strong>${categoryLabel}</strong>
+                - $${amount.toFixed(2)}
             </li>
         `;
     });
@@ -142,7 +185,35 @@ async function loadDashboard() {
     document.getElementById(
         'total'
     ).innerText =
-        '$' + total.toFixed(2);
+    '$' + total.toFixed(2);
+
+    if (categoryChart) {
+        categoryChart.destroy();
+    }
+
+    categoryChart = new Chart(
+        document.getElementById(
+            'spendingChart'
+        ),
+        {
+            type: 'doughnut',
+
+            data: {
+                labels: labels,
+
+                datasets: [{
+                    data: amounts,
+                    backgroundColor: [
+                        '#2563eb',
+                        '#14b8a6',
+                        '#f59e0b',
+                        '#ef4444',
+                        '#8b5cf6'
+                    ]
+                }]
+            }
+        }
+    );
 }
 
 async function loadTransactions() {
@@ -157,7 +228,42 @@ async function loadTransactions() {
 
     document.getElementById(
         'transaction-count'
-    ).innerText = data.length;
+    ).innerText =
+        data.length;
+
+    const transactions =
+        document.getElementById(
+            'transactions'
+        );
+
+    transactions.innerHTML = '';
+
+    data.forEach(item => {
+
+        transactions.innerHTML += `
+            <li>
+                <strong>${item.merchant}</strong>
+                - $${Math.abs(item.amount).toFixed(2)}
+                <span class="transaction-date">
+                    (${item.date})
+                </span>
+            </li>
+        `;
+    });
+}
+
+async function loadCategoryTransactions(
+    category
+) {
+
+    const response =
+        await fetch(
+            '/category-transactions/' +
+            category
+        );
+
+    const data =
+        await response.json();
 
     const transactions =
         document.getElementById(

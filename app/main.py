@@ -1,6 +1,11 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from pathlib import Path
+from app.database import (
+    create_tables,
+    save_transaction,
+    get_dashboard_data
+)
 
 from app.plaid_service import get_plaid_status
 from app.plaid_client import (
@@ -10,7 +15,10 @@ from app.plaid_client import (
     get_transactions
 )
 
-app = FastAPI() 
+app = FastAPI()
+
+create_tables()
+
 
 ACCESS_TOKEN = None
 @app.get("/", response_class=HTMLResponse)
@@ -73,6 +81,19 @@ def simple_transactions():
     transactions = []
 
     for transaction in data["added"]:
+        save_transaction(
+    transaction["transaction_id"],
+    transaction.get("merchant_name"),
+    transaction.get("amount"),
+    transaction.get("date"),
+    transaction.get(
+        "personal_finance_category",
+        {}
+    ).get(
+        "primary",
+        "Unknown"
+    )
+)
 
         transactions.append({
             "merchant": transaction.get("merchant_name"),
@@ -81,3 +102,19 @@ def simple_transactions():
         })
 
     return transactions
+
+@app.get("/dashboard-data")
+def dashboard_data():
+
+    results = get_dashboard_data()
+
+    data = []
+
+    for category, amount in results:
+
+        data.append({
+            "category": category,
+            "amount": round(amount, 2)
+        })
+
+    return data

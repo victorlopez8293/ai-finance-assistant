@@ -1,0 +1,78 @@
+import sqlite3
+
+DB_NAME = "finance_assistant.db"
+
+
+def get_connection():
+    return sqlite3.connect(DB_NAME)
+
+
+def create_tables():
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS transactions (
+        id TEXT PRIMARY KEY,
+        merchant TEXT,
+        amount REAL,
+        transaction_date TEXT,
+        category TEXT
+    )
+    """)
+
+    conn.commit()
+    conn.close()
+
+
+def save_transaction(
+    transaction_id,
+    merchant,
+    amount,
+    transaction_date,
+    category
+):
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    INSERT OR REPLACE INTO transactions
+    (
+        id,
+        merchant,
+        amount,
+        transaction_date,
+        category
+    )
+    VALUES (?, ?, ?, ?, ?)
+    """,
+    (
+        transaction_id,
+        merchant,
+        amount,
+        transaction_date,
+        category
+    ))
+
+    conn.commit()
+    conn.close()
+
+def get_dashboard_data():
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    SELECT category,
+           SUM(amount)
+    FROM transactions
+    GROUP BY category
+    """)
+
+    results = cursor.fetchall()
+
+    conn.close()
+
+    return results

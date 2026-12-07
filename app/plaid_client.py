@@ -6,6 +6,7 @@ from plaid.model.products import Products
 from plaid.model.country_code import CountryCode
 from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
 from plaid.model.accounts_get_request import AccountsGetRequest
+from plaid.model.transactions_sync_request import TransactionsSyncRequest
 
 import os
 
@@ -53,5 +54,15 @@ def get_accounts(access_token):
     )
 
     response = client.accounts_get(request)
+
+    return response.to_dict()
+
+def get_transactions(access_token):
+
+    request = TransactionsSyncRequest(
+        access_token=access_token
+    )
+
+    response = client.transactions_sync(request)
 
     return response.to_dict()

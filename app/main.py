@@ -6,7 +6,8 @@ from app.plaid_service import get_plaid_status
 from app.plaid_client import (
     create_link_token,
     exchange_public_token,
-    get_accounts
+    get_accounts,
+    get_transactions
 )
 
 app = FastAPI() 
@@ -48,3 +49,35 @@ def accounts():
         }
 
     return get_accounts(ACCESS_TOKEN)
+
+@app.get("/transactions")
+def transactions():
+
+    if not ACCESS_TOKEN:
+        return {
+            "error": "No access token available"
+        }
+
+    return get_transactions(ACCESS_TOKEN)
+
+@app.get("/simple-transactions")
+def simple_transactions():
+
+    if not ACCESS_TOKEN:
+        return {
+            "error": "No access token available"
+        }
+
+    data = get_transactions(ACCESS_TOKEN)
+
+    transactions = []
+
+    for transaction in data["added"]:
+
+        transactions.append({
+            "merchant": transaction.get("merchant_name"),
+            "amount": transaction.get("amount"),
+            "date": transaction.get("date")
+        })
+
+    return transactions

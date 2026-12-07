@@ -116,3 +116,21 @@ def get_transactions_by_category(category):
     conn.close()
 
     return results
+
+def get_available_months():
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    SELECT DISTINCT
+        substr(transaction_date, 1, 7)
+    FROM transactions
+    ORDER BY 1 DESC
+    """)
+
+    results = cursor.fetchall()
+
+    conn.close()
+
+    return [row[0] for row in results]

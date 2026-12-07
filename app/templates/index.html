@@ -78,6 +78,17 @@
 
 <h1>AI Finance Assistant</h1>
 
+<div class="card">
+
+    <label for="month-select">
+        Month:
+    </label>
+
+    <select id="month-select">
+    </select>
+
+</div>
+
 <div class="cards">
 
     <div class="summary-card">
@@ -286,8 +297,34 @@ async function loadCategoryTransactions(
     });
 }
 
+async function loadMonths() {
+
+    const response =
+        await fetch('/months');
+
+    const months =
+        await response.json();
+
+    const select =
+        document.getElementById(
+            'month-select'
+        );
+
+    select.innerHTML = '';
+
+    months.forEach(month => {
+
+        select.innerHTML += `
+            <option value="${month}">
+                ${month}
+            </option>
+        `;
+    });
+}
+
 loadDashboard();
 loadTransactions();
+loadMonths();
 
 </script>
 

@@ -1,15 +1,18 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from pathlib import Path
+
 from app.database import (
     create_tables,
     save_transaction,
     get_dashboard_data,
     get_recent_transactions,
     get_transactions_by_category,
+    get_available_months,
 )
 
 from app.plaid_service import get_plaid_status
+
 from app.plaid_client import (
     create_link_token,
     exchange_public_token,
@@ -21,20 +24,33 @@ app = FastAPI()
 
 create_tables()
 
-
 ACCESS_TOKEN = None
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
-    html_file = Path(__file__).parent / "templates" / "index.html"
+
+    html_file = (
+        Path(__file__).parent
+        / "templates"
+        / "index.html"
+    )
+
     return html_file.read_text()
+
 
 @app.get("/plaid-status")
 def plaid_status():
+
     return get_plaid_status()
+
 
 @app.get("/create-link-token")
 def link_token():
+
     return create_link_token()
+
+
 @app.post("/exchange-public-token")
 async def exchange_token(request: Request):
 
@@ -50,60 +66,85 @@ async def exchange_token(request: Request):
 
     return result
 
+
 @app.get("/accounts")
 def accounts():
 
     if not ACCESS_TOKEN:
+
         return {
             "error": "No access token available"
         }
 
     return get_accounts(ACCESS_TOKEN)
 
+
 @app.get("/transactions")
 def transactions():
 
     if not ACCESS_TOKEN:
+
         return {
             "error": "No access token available"
         }
 
     return get_transactions(ACCESS_TOKEN)
 
+
 @app.get("/simple-transactions")
 def simple_transactions():
 
     if not ACCESS_TOKEN:
+
         return {
             "error": "No access token available"
         }
 
-    data = get_transactions(ACCESS_TOKEN)
+    data = get_transactions(
+        ACCESS_TOKEN
+    )
 
     transactions = []
 
     for transaction in data["added"]:
+
         save_transaction(
-    transaction["transaction_id"],
-    transaction.get("merchant_name"),
-    transaction.get("amount"),
-    transaction.get("date"),
-    transaction.get(
-        "personal_finance_category",
-        {}
-    ).get(
-        "primary",
-        "Unknown"
-    )
-)
+            transaction["transaction_id"],
+            transaction.get(
+                "merchant_name"
+            ),
+            transaction.get(
+                "amount"
+            ),
+            transaction.get(
+                "date"
+            ),
+            transaction.get(
+                "personal_finance_category",
+                {}
+            ).get(
+                "primary",
+                "Unknown"
+            )
+        )
 
         transactions.append({
-            "merchant": transaction.get("merchant_name"),
-            "amount": transaction.get("amount"),
-            "date": transaction.get("date")
+            "merchant":
+                transaction.get(
+                    "merchant_name"
+                ),
+            "amount":
+                transaction.get(
+                    "amount"
+                ),
+            "date":
+                transaction.get(
+                    "date"
+                )
         })
 
     return transactions
+
 
 @app.get("/dashboard-data")
 def dashboard_data():
@@ -121,8 +162,8 @@ def dashboard_data():
 
     return data
 
-@app.get("/recent-transactions")
 
+@app.get("/recent-transactions")
 def recent_transactions():
 
     results = get_recent_transactions()
@@ -139,10 +180,13 @@ def recent_transactions():
 
     return data
 
+
 @app.get("/category-transactions/{category}")
 def category_transactions(category):
 
-    results =results = get_transactions_by_category(category)
+    results = get_transactions_by_category(
+        category
+    )
 
     data = []
 
@@ -155,3 +199,9 @@ def category_transactions(category):
         })
 
     return data
+
+
+@app.get("/months")
+def months():
+
+    return get_available_months()

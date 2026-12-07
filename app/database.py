@@ -76,3 +76,23 @@ def get_dashboard_data():
     conn.close()
 
     return results
+
+def get_recent_transactions():
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    SELECT merchant,
+           amount,
+           transaction_date
+    FROM transactions
+    ORDER BY transaction_date DESC
+    LIMIT 10
+    """)
+
+    results = cursor.fetchall()
+
+    conn.close()
+
+    return results

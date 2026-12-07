@@ -4,7 +4,8 @@ from pathlib import Path
 from app.database import (
     create_tables,
     save_transaction,
-    get_dashboard_data
+    get_dashboard_data,
+    get_recent_transactions
 )
 
 from app.plaid_service import get_plaid_status
@@ -115,6 +116,24 @@ def dashboard_data():
         data.append({
             "category": category,
             "amount": round(amount, 2)
+        })
+
+    return data
+
+@app.get("/recent-transactions")
+
+def recent_transactions():
+
+    results = get_recent_transactions()
+
+    data = []
+
+    for merchant, amount, date in results:
+
+        data.append({
+            "merchant": merchant,
+            "amount": amount,
+            "date": date
         })
 
     return data

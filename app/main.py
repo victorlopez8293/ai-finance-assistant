@@ -1,6 +1,7 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pathlib import Path
+from typing import Optional
 
 from app.database import (
     create_tables,
@@ -12,6 +13,11 @@ from app.database import (
 )
 
 from app.plaid_service import get_plaid_status
+from app.supabase_client import (
+    SupabaseConnectionError,
+    SupabaseNotConfiguredError,
+    check_supabase_connection,
+)
 
 from app.plaid_client import (
     create_link_token,
@@ -43,6 +49,28 @@ def index():
 def plaid_status():
 
     return get_plaid_status()
+
+
+@app.get("/supabase-status")
+def supabase_status():
+
+    try:
+        check_supabase_connection()
+    except SupabaseNotConfiguredError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase is not configured.",
+        ) from error
+    except SupabaseConnectionError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase connection check failed.",
+        ) from error
+
+    return {
+        "connected": True,
+        "storage": "sqlite",
+    }
 
 
 @app.get("/create-link-token")
@@ -147,9 +175,9 @@ def simple_transactions():
 
 
 @app.get("/dashboard-data")
-def dashboard_data():
+def dashboard_data(month: Optional[str] = None):
 
-    results = get_dashboard_data()
+    results = get_dashboard_data(month)
 
     data = []
 
@@ -182,10 +210,11 @@ def recent_transactions():
 
 
 @app.get("/category-transactions/{category}")
-def category_transactions(category):
+def category_transactions(category, month: Optional[str] = None):
 
     results = get_transactions_by_category(
-        category
+        category,
+        month
     )
 
     data = []

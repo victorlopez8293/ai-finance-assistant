@@ -59,17 +59,33 @@ def save_transaction(
     conn.commit()
     conn.close()
 
-def get_dashboard_data():
+def get_dashboard_data(month=None):
 
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
-    SELECT category,
-           SUM(amount)
-    FROM transactions
-    GROUP BY category
-    """)
+    if month:
+
+        cursor.execute("""
+        SELECT category,
+               SUM(amount)
+        FROM transactions
+        WHERE substr(
+            transaction_date,
+            1,
+            7
+        ) = ?
+        GROUP BY category
+        """, (month,))
+
+    else:
+
+        cursor.execute("""
+        SELECT category,
+               SUM(amount)
+        FROM transactions
+        GROUP BY category
+        """)
 
     results = cursor.fetchall()
 
@@ -97,19 +113,33 @@ def get_recent_transactions():
 
     return results
 
-def get_transactions_by_category(category):
+def get_transactions_by_category(category, month=None):
 
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
-    SELECT merchant,
-           amount,
-           transaction_date
-    FROM transactions
-    WHERE category = ?
-    ORDER BY transaction_date DESC
-    """, (category,))
+    if month:
+
+        cursor.execute("""
+        SELECT merchant,
+               amount,
+               transaction_date
+        FROM transactions
+        WHERE category = ?
+          AND substr(transaction_date, 1, 7) = ?
+        ORDER BY transaction_date DESC
+        """, (category, month))
+
+    else:
+
+        cursor.execute("""
+        SELECT merchant,
+               amount,
+               transaction_date
+        FROM transactions
+        WHERE category = ?
+        ORDER BY transaction_date DESC
+        """, (category,))
 
     results = cursor.fetchall()
 

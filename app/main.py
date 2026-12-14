@@ -16,7 +16,12 @@ from app.plaid_service import get_plaid_status
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseNotConfiguredError,
+    SupabaseWriteError,
     check_supabase_connection,
+    get_supabase_user_id,
+    upsert_plaid_item,
+    upsert_supabase_account,
+    upsert_supabase_transaction,
 )
 
 from app.plaid_client import (
@@ -31,6 +36,23 @@ app = FastAPI()
 create_tables()
 
 ACCESS_TOKEN = None
+PLAID_ITEM_ID = None
+
+
+def _ensure_supabase_item_accounts(access_token, plaid_item_id):
+    user_id = get_supabase_user_id()
+    item_id = upsert_plaid_item(user_id, plaid_item_id)
+    accounts_data = get_accounts(access_token)
+
+    account_ids = {}
+    for account in accounts_data["accounts"]:
+        account_ids[account["account_id"]] = upsert_supabase_account(
+            user_id,
+            item_id,
+            account,
+        )
+
+    return user_id, item_id, account_ids
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -59,7 +81,7 @@ def supabase_status():
     except SupabaseNotConfiguredError as error:
         raise HTTPException(
             status_code=503,
-            detail="Supabase is not configured.",
+            detail="Supabase dual-write is not configured.",
         ) from error
     except SupabaseConnectionError as error:
         raise HTTPException(
@@ -69,7 +91,7 @@ def supabase_status():
 
     return {
         "connected": True,
-        "storage": "sqlite",
+        "storage": "sqlite+supabase",
     }
 
 
@@ -82,7 +104,7 @@ def link_token():
 @app.post("/exchange-public-token")
 async def exchange_token(request: Request):
 
-    global ACCESS_TOKEN
+    global ACCESS_TOKEN, PLAID_ITEM_ID
 
     data = await request.json()
 
@@ -91,6 +113,23 @@ async def exchange_token(request: Request):
     )
 
     ACCESS_TOKEN = result["access_token"]
+    PLAID_ITEM_ID = result["item_id"]
+
+    try:
+        _ensure_supabase_item_accounts(
+            ACCESS_TOKEN,
+            PLAID_ITEM_ID,
+        )
+    except SupabaseNotConfiguredError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid Sandbox item was received but Supabase is not configured.",
+        ) from error
+    except SupabaseWriteError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid Sandbox item was received but could not be linked to Supabase.",
+        ) from error
 
     return result
 
@@ -136,24 +175,19 @@ def simple_transactions():
 
     for transaction in data["added"]:
 
+        category = transaction.get(
+            "personal_finance_category",
+            {},
+        ).get(
+            "primary",
+            "Unknown",
+        )
         save_transaction(
             transaction["transaction_id"],
-            transaction.get(
-                "merchant_name"
-            ),
-            transaction.get(
-                "amount"
-            ),
-            transaction.get(
-                "date"
-            ),
-            transaction.get(
-                "personal_finance_category",
-                {}
-            ).get(
-                "primary",
-                "Unknown"
-            )
+            transaction.get("merchant_name"),
+            transaction.get("amount"),
+            transaction.get("date"),
+            category,
         )
 
         transactions.append({
@@ -170,6 +204,50 @@ def simple_transactions():
                     "date"
                 )
         })
+
+    supabase_error = None
+    supabase_context = None
+    if PLAID_ITEM_ID:
+        try:
+            supabase_context = _ensure_supabase_item_accounts(
+                ACCESS_TOKEN,
+                PLAID_ITEM_ID,
+            )
+        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+            supabase_error = error
+    else:
+        supabase_error = SupabaseWriteError(
+            "No Plaid Sandbox item is available for Supabase ownership."
+        )
+
+    if supabase_context:
+        user_id, item_id, account_ids = supabase_context
+        for transaction in data["added"]:
+            account_id = account_ids.get(
+                transaction.get("account_id")
+            )
+            if not account_id:
+                supabase_error = SupabaseWriteError(
+                    "Plaid transaction references an account not linked to Supabase."
+                )
+                break
+
+            try:
+                upsert_supabase_transaction(
+                    user_id,
+                    item_id,
+                    account_id,
+                    transaction,
+                )
+            except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+                supabase_error = error
+                break
+
+    if supabase_error:
+        raise HTTPException(
+            status_code=503,
+            detail="Transactions were saved to SQLite but could not be fully written to Supabase.",
+        ) from supabase_error
 
     return transactions
 

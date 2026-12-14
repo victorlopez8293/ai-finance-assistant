@@ -1,0 +1,200 @@
+import logging
+from datetime import datetime
+
+from httpx import HTTPError as HttpxError
+from postgrest.exceptions import APIError
+
+from app.database import (
+    get_available_months as get_sqlite_available_months,
+    get_dashboard_data as get_sqlite_dashboard_data,
+    get_recent_transactions as get_sqlite_recent_transactions,
+    get_transactions_by_category as get_sqlite_transactions_by_category,
+)
+from app.settings import DASHBOARD_DATA_SOURCE
+from app.supabase_client import (
+    SupabaseNotConfiguredError,
+    SupabaseReadError,
+    get_supabase_client,
+    get_supabase_recent_transactions,
+    get_supabase_user_id,
+)
+
+
+logger = logging.getLogger(__name__)
+PAGE_SIZE = 1000
+
+
+class DashboardReadError(Exception):
+    pass
+
+
+def _month_bounds(month):
+    try:
+        parsed_month = datetime.strptime(month, "%Y-%m")
+    except ValueError:
+        return None
+
+    if parsed_month.strftime("%Y-%m") != month:
+        return None
+
+    year = parsed_month.year
+    month_number = parsed_month.month
+    if month_number == 12:
+        if year == 9999:
+            return None
+        next_month = datetime(year + 1, 1, 1)
+    else:
+        next_month = datetime(year, month_number + 1, 1)
+
+    return parsed_month.strftime("%Y-%m-01"), next_month.strftime("%Y-%m-%d")
+
+
+def _fetch_supabase_transactions(
+    fields,
+    month=None,
+    category=None,
+    order_by_date=False,
+):
+    client = get_supabase_client()
+    user_id = get_supabase_user_id()
+    query = (
+        client.table("transactions")
+        .select(fields)
+        .eq("user_id", user_id)
+    )
+
+    if category is not None:
+        query = query.eq("category", category)
+
+    if month is not None:
+        bounds = _month_bounds(month)
+        if bounds is None:
+            return []
+        query = query.gte("transaction_date", bounds[0]).lt(
+            "transaction_date",
+            bounds[1],
+        )
+
+    if order_by_date:
+        query = query.order("transaction_date", desc=True).order("id")
+    else:
+        query = query.order("id")
+
+    rows = []
+    offset = 0
+    while True:
+        try:
+            response = query.range(
+                offset,
+                offset + PAGE_SIZE - 1,
+            ).execute()
+        except (APIError, HttpxError, TimeoutError) as error:
+            raise SupabaseReadError(
+                "Supabase dashboard transactions read failed."
+            ) from error
+
+        page = response.data or []
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        offset += PAGE_SIZE
+
+
+def get_supabase_dashboard_data(month=None):
+    rows = _fetch_supabase_transactions(
+        "category,amount",
+        month=month,
+    )
+    totals = {}
+    for row in rows:
+        category = row.get("category")
+        amount = row.get("amount")
+        if amount is None:
+            continue
+        totals[category] = totals.get(category, 0.0) + float(amount)
+
+    return sorted(
+        totals.items(),
+        key=lambda item: (item[0] is not None, item[0] or ""),
+    )
+
+
+def get_supabase_transactions_by_category(category, month=None):
+    rows = _fetch_supabase_transactions(
+        "merchant,amount,transaction_date",
+        month=month,
+        category=category,
+        order_by_date=True,
+    )
+    return [
+        (
+            row.get("merchant"),
+            float(row["amount"]) if row.get("amount") is not None else None,
+            row.get("transaction_date"),
+        )
+        for row in rows
+    ]
+
+
+def get_supabase_available_months():
+    rows = _fetch_supabase_transactions("transaction_date")
+    months = set()
+    for row in rows:
+        transaction_date = row.get("transaction_date")
+        if transaction_date:
+            months.add(transaction_date[:7])
+    return sorted(months, reverse=True)
+
+
+def _read_from_supabase(operation, *args):
+    try:
+        return operation(*args)
+    except (SupabaseNotConfiguredError, SupabaseReadError) as error:
+        logger.error(
+            "Supabase dashboard read failed (%s).",
+            type(error).__name__,
+        )
+        raise DashboardReadError(
+            "Dashboard data is unavailable from Supabase."
+        ) from error
+
+
+def _read(sqlite_operation, supabase_operation, *args):
+    if DASHBOARD_DATA_SOURCE == "sqlite":
+        return sqlite_operation(*args)
+    if DASHBOARD_DATA_SOURCE != "supabase":
+        raise DashboardReadError(
+            "DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'."
+        )
+    return _read_from_supabase(supabase_operation, *args)
+
+
+def get_dashboard_data(month=None):
+    return _read(
+        get_sqlite_dashboard_data,
+        get_supabase_dashboard_data,
+        month,
+    )
+
+
+def get_recent_transactions():
+    return _read(
+        get_sqlite_recent_transactions,
+        get_supabase_recent_transactions,
+    )
+
+
+def get_transactions_by_category(category, month=None):
+    return _read(
+        get_sqlite_transactions_by_category,
+        get_supabase_transactions_by_category,
+        category,
+        month,
+    )
+
+
+def get_available_months():
+    return _read(
+        get_sqlite_available_months,
+        get_supabase_available_months,
+    )

@@ -6,12 +6,15 @@ from typing import Optional
 from app.database import (
     create_tables,
     save_transaction,
+)
+
+from app.dashboard_repository import (
+    DashboardReadError,
+    get_available_months,
     get_dashboard_data,
     get_recent_transactions,
     get_transactions_by_category,
-    get_available_months,
 )
-
 from app.plaid_service import get_plaid_status
 from app.supabase_client import (
     SupabaseConnectionError,
@@ -53,6 +56,16 @@ def _ensure_supabase_item_accounts(access_token, plaid_item_id):
         )
 
     return user_id, item_id, account_ids
+
+
+def _read_dashboard_data(operation, *args):
+    try:
+        return operation(*args)
+    except DashboardReadError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Dashboard data is currently unavailable.",
+        ) from error
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -255,7 +268,7 @@ def simple_transactions():
 @app.get("/dashboard-data")
 def dashboard_data(month: Optional[str] = None):
 
-    results = get_dashboard_data(month)
+    results = _read_dashboard_data(get_dashboard_data, month)
 
     data = []
 
@@ -272,7 +285,7 @@ def dashboard_data(month: Optional[str] = None):
 @app.get("/recent-transactions")
 def recent_transactions():
 
-    results = get_recent_transactions()
+    results = _read_dashboard_data(get_recent_transactions)
 
     data = []
 
@@ -290,7 +303,8 @@ def recent_transactions():
 @app.get("/category-transactions/{category}")
 def category_transactions(category, month: Optional[str] = None):
 
-    results = get_transactions_by_category(
+    results = _read_dashboard_data(
+        get_transactions_by_category,
         category,
         month
     )
@@ -311,4 +325,4 @@ def category_transactions(category, month: Optional[str] = None):
 @app.get("/months")
 def months():
 
-    return get_available_months()
+    return _read_dashboard_data(get_available_months)

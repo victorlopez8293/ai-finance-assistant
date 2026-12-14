@@ -12,3 +12,7 @@ SUPABASE_SERVICE_ROLE_KEY = os.getenv(
     "",
 ).strip()
 SUPABASE_USER_ID = os.getenv("SUPABASE_USER_ID", "").strip()
+DASHBOARD_DATA_SOURCE = (
+    os.getenv("DASHBOARD_DATA_SOURCE", "supabase").strip().lower()
+    or "supabase"
+)

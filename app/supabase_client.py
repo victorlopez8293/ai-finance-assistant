@@ -22,6 +22,10 @@ class SupabaseWriteError(Exception):
     pass
 
 
+class SupabaseReadError(Exception):
+    pass
+
+
 def get_supabase_user_id():
     if not SUPABASE_USER_ID:
         raise SupabaseNotConfiguredError(
@@ -170,6 +174,34 @@ def upsert_supabase_transaction(
         "transaction upsert",
     )
     _get_row_id(response, "transaction upsert")
+
+
+def get_supabase_recent_transactions():
+    client = get_supabase_client()
+    user_id = get_supabase_user_id()
+
+    try:
+        response = (
+            client.table("transactions")
+            .select("merchant,amount,transaction_date")
+            .eq("user_id", user_id)
+            .order("transaction_date", desc=True)
+            .limit(10)
+            .execute()
+        )
+    except (APIError, HttpxError, TimeoutError) as error:
+        raise SupabaseReadError(
+            "Supabase recent transactions read failed."
+        ) from error
+
+    return [
+        (
+            transaction.get("merchant"),
+            float(transaction["amount"]),
+            transaction.get("transaction_date"),
+        )
+        for transaction in response.data
+    ]
 
 
 def check_supabase_connection():

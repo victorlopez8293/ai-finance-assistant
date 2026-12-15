@@ -102,18 +102,7 @@ def auth_config():
 
 @app.get("/auth/status")
 def auth_status(user: AuthenticatedUser = Depends(get_current_user)):
-    try:
-        current_owner_id = get_supabase_user_id()
-    except SupabaseNotConfiguredError as error:
-        raise HTTPException(
-            status_code=503,
-            detail="The existing dashboard owner is not configured.",
-        ) from error
-
-    return {
-        "authenticated": True,
-        "matches_data_owner": user.user_id == current_owner_id,
-    }
+    return {"authenticated": True}
 
 
 @app.get("/plaid-status")

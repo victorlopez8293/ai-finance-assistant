@@ -702,9 +702,8 @@
 
             try {
                 const status = await fetchJson('/auth/status');
-                if (!status.matches_data_owner) {
-                    await supabaseClient.auth.signOut();
-                    throw new Error('This account does not own the existing dashboard data.');
+                if (!status.authenticated) {
+                    throw new Error('Sign in to load your dashboard.');
                 }
 
                 activeUserId = userId;

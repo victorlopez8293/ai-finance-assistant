@@ -59,6 +59,60 @@ class AuthTests(unittest.TestCase):
             with self.assertRaises(InvalidAccessToken):
                 verify_access_token(ACCESS_TOKEN)
 
+    def test_invalid_token_diagnostics_log_shape_and_api_error_without_token(self):
+        auth_client = SimpleNamespace(
+            auth=SimpleNamespace(
+                get_user=lambda token: (_ for _ in ()).throw(
+                    AuthApiError("Invalid token.", 401, None)
+                )
+            )
+        )
+
+        for token, expected_state in (
+            ("", "empty"),
+            ("not-a-jwt", "malformed"),
+            ("header.payload.signature", "present"),
+        ):
+            with self.subTest(token_state=expected_state):
+                with patch(
+                    "app.auth.get_supabase_auth_client",
+                    return_value=auth_client,
+                ), self.assertLogs("app.auth", level="WARNING") as captured:
+                    with self.assertRaises(InvalidAccessToken):
+                        verify_access_token(token)
+
+                diagnostic = "\n".join(captured.output)
+                self.assertIn(f"token_state={expected_state}", diagnostic)
+                self.assertIn("exception_type=AuthApiError", diagnostic)
+                self.assertIn("status=401", diagnostic)
+                self.assertIn("api_message=Invalid token.", diagnostic)
+                if token:
+                    self.assertNotIn(token, diagnostic)
+
+    def test_auth_error_diagnostics_redact_access_token_from_api_message(self):
+        token = "header.payload.signature"
+        auth_client = SimpleNamespace(
+            auth=SimpleNamespace(
+                get_user=lambda access_token: (_ for _ in ()).throw(
+                    AuthApiError(f"Invalid token: {access_token}", 401, None)
+                )
+            )
+        )
+
+        with patch(
+            "app.auth.get_supabase_auth_client",
+            return_value=auth_client,
+        ), self.assertLogs("app.auth", level="WARNING") as captured:
+            with self.assertRaises(InvalidAccessToken):
+                verify_access_token(token)
+
+        diagnostic = "\n".join(captured.output)
+        self.assertIn(
+            "api_message=Invalid token: [REDACTED_ACCESS_TOKEN]",
+            diagnostic,
+        )
+        self.assertNotIn(token, diagnostic)
+
     def test_verify_access_token_surfaces_auth_service_failures(self):
         auth_client = SimpleNamespace(
             auth=SimpleNamespace(
@@ -100,15 +154,28 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(result, USER)
         verify.assert_called_once_with(ACCESS_TOKEN)
 
-    def test_dashboard_user_requires_current_data_owner(self):
+    def test_dashboard_user_uses_authenticated_identity_only(self):
         with patch(
+            "app.auth.DASHBOARD_DATA_SOURCE",
+            "supabase",
+        ), patch(
+            "app.auth.get_supabase_user_id",
+            side_effect=AssertionError("Static owner must not be used."),
+        ) as static_owner:
+            self.assertEqual(get_dashboard_user(USER), USER)
+            other_user = AuthenticatedUser(OTHER_USER_ID, ACCESS_TOKEN)
+            self.assertEqual(get_dashboard_user(other_user), other_user)
+            static_owner.assert_not_called()
+
+    def test_sqlite_rollback_remains_restricted_to_existing_owner(self):
+        with patch("app.auth.DASHBOARD_DATA_SOURCE", "sqlite"), patch(
             "app.auth.get_supabase_user_id",
             return_value=USER_ID,
         ):
             self.assertEqual(get_dashboard_user(USER), USER)
 
         other_user = AuthenticatedUser(OTHER_USER_ID, ACCESS_TOKEN)
-        with patch(
+        with patch("app.auth.DASHBOARD_DATA_SOURCE", "sqlite"), patch(
             "app.auth.get_supabase_user_id",
             return_value=USER_ID,
         ):
@@ -117,15 +184,15 @@ class AuthTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 403)
 
-    def test_auth_status_reports_owner_match_without_exposing_owner_id(self):
-        with patch("app.main.get_supabase_user_id", return_value=USER_ID):
+    def test_auth_status_reports_session_without_static_owner_lookup(self):
+        with patch(
+            "app.main.get_supabase_user_id",
+            side_effect=AssertionError("Static owner must not be used."),
+        ) as static_owner:
             result = main.auth_status(USER)
 
-        self.assertEqual(
-            result,
-            {"authenticated": True, "matches_data_owner": True},
-        )
-        self.assertNotIn("user_id", result)
+        self.assertEqual(result, {"authenticated": True})
+        static_owner.assert_not_called()
 
     def test_auth_config_returns_only_public_configuration(self):
         with patch.object(main, "SUPABASE_URL", "https://example.supabase.co"), patch.object(

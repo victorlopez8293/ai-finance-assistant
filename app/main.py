@@ -20,6 +20,16 @@ from app.auth import (
     get_current_user,
     get_dashboard_user,
 )
+from app.plaid_item_store import (
+    PlaidItemNotFoundError,
+    PlaidItemSelectionRequiredError,
+    PlaidItemStoreError,
+    PlaidItemStoreNotConfiguredError,
+    PlaidItemTokenUnavailableError,
+    get_plaid_item,
+    list_plaid_items,
+    store_plaid_item,
+)
 from app.plaid_service import get_plaid_status
 from app.settings import SUPABASE_ANON_KEY, SUPABASE_URL
 from app.supabase_client import (
@@ -27,8 +37,6 @@ from app.supabase_client import (
     SupabaseNotConfiguredError,
     SupabaseWriteError,
     check_supabase_connection,
-    get_supabase_user_id,
-    upsert_plaid_item,
     upsert_supabase_account,
     upsert_supabase_transaction,
 )
@@ -44,13 +52,8 @@ app = FastAPI()
 
 create_tables()
 
-ACCESS_TOKEN = None
-PLAID_ITEM_ID = None
 
-
-def _ensure_supabase_item_accounts(access_token, plaid_item_id):
-    user_id = get_supabase_user_id()
-    item_id = upsert_plaid_item(user_id, plaid_item_id)
+def _ensure_supabase_item_accounts(user_id, item_id, access_token):
     accounts_data = get_accounts(access_token)
 
     account_ids = {}
@@ -62,6 +65,36 @@ def _ensure_supabase_item_accounts(access_token, plaid_item_id):
         )
 
     return user_id, item_id, account_ids
+
+
+def _get_user_plaid_item(user_id, item_id=None):
+    try:
+        return get_plaid_item(user_id, item_id)
+    except PlaidItemSelectionRequiredError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        ) from error
+    except PlaidItemNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        ) from error
+    except PlaidItemTokenUnavailableError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        ) from error
+    except (PlaidItemStoreNotConfiguredError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid item storage is not configured.",
+        ) from error
+    except PlaidItemStoreError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The Plaid item could not be loaded.",
+        ) from error
 
 
 def _read_dashboard_data(operation, *args):
@@ -134,79 +167,128 @@ def supabase_status():
 
 
 @app.get("/create-link-token")
-def link_token():
-
-    return create_link_token()
+def link_token(user: AuthenticatedUser = Depends(get_current_user)):
+    return create_link_token(user.user_id)
 
 
 @app.post("/exchange-public-token")
-async def exchange_token(request: Request):
-
-    global ACCESS_TOKEN, PLAID_ITEM_ID
-
+async def exchange_token(
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
     data = await request.json()
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="A JSON object containing a Plaid public token is required.",
+        )
+    public_token = data.get("public_token")
+    if not isinstance(public_token, str) or not public_token:
+        raise HTTPException(
+            status_code=422,
+            detail="A Plaid public token is required.",
+        )
 
-    result = exchange_public_token(
-        data["public_token"]
-    )
+    result = exchange_public_token(public_token)
+    access_token = result.get("access_token")
+    plaid_item_id = result.get("item_id")
+    if not access_token or not plaid_item_id:
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid did not return valid Item credentials.",
+        )
 
-    ACCESS_TOKEN = result["access_token"]
-    PLAID_ITEM_ID = result["item_id"]
+    try:
+        item_id = store_plaid_item(
+            user.user_id,
+            plaid_item_id,
+            access_token,
+        )
+    except (PlaidItemStoreNotConfiguredError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid item storage is not configured.",
+        ) from error
+    except PlaidItemStoreError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid item credentials could not be stored.",
+        ) from error
 
     try:
         _ensure_supabase_item_accounts(
-            ACCESS_TOKEN,
-            PLAID_ITEM_ID,
+            user.user_id,
+            item_id,
+            access_token,
         )
-    except SupabaseNotConfiguredError as error:
+    except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
         raise HTTPException(
             status_code=503,
-            detail="Plaid Sandbox item was received but Supabase is not configured.",
-        ) from error
-    except SupabaseWriteError as error:
-        raise HTTPException(
-            status_code=503,
-            detail="Plaid Sandbox item was received but could not be linked to Supabase.",
+            detail="The Plaid item was stored, but its accounts could not be synchronized.",
         ) from error
 
-    return result
+    return {
+        "item_id": item_id,
+        "status": "active",
+    }
+
+
+@app.get("/plaid-items")
+def plaid_items(user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        items = list_plaid_items(user.user_id)
+    except (PlaidItemStoreNotConfiguredError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid item storage is not configured.",
+        ) from error
+    except PlaidItemStoreError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid items could not be loaded.",
+        ) from error
+
+    return [
+        {
+            "item_id": item["id"],
+            "institution_id": item.get("institution_id"),
+            "institution_name": item.get("institution_name"),
+            "status": item["status"],
+            "environment": item["environment"],
+            "last_successful_sync_at": item.get("last_successful_sync_at"),
+            "created_at": item["created_at"],
+        }
+        for item in items
+    ]
 
 
 @app.get("/accounts")
-def accounts():
-
-    if not ACCESS_TOKEN:
-
-        return {
-            "error": "No access token available"
-        }
-
-    return get_accounts(ACCESS_TOKEN)
+def accounts(
+    item_id: Optional[str] = None,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    item = _get_user_plaid_item(user.user_id, item_id)
+    return get_accounts(item["access_token"])
 
 
 @app.get("/transactions")
-def transactions():
-
-    if not ACCESS_TOKEN:
-
-        return {
-            "error": "No access token available"
-        }
-
-    return get_transactions(ACCESS_TOKEN)
+def transactions(
+    item_id: Optional[str] = None,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    item = _get_user_plaid_item(user.user_id, item_id)
+    return get_transactions(item["access_token"])
 
 
 @app.get("/simple-transactions")
-def simple_transactions():
-
-    if not ACCESS_TOKEN:
-
-        return {
-            "error": "No access token available"
-        }
+def simple_transactions(
+    item_id: Optional[str] = None,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    item = _get_user_plaid_item(user.user_id, item_id)
 
     data = get_transactions(
-        ACCESS_TOKEN
+        item["access_token"]
     )
 
     transactions = []
@@ -245,21 +327,17 @@ def simple_transactions():
 
     supabase_error = None
     supabase_context = None
-    if PLAID_ITEM_ID:
-        try:
-            supabase_context = _ensure_supabase_item_accounts(
-                ACCESS_TOKEN,
-                PLAID_ITEM_ID,
-            )
-        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
-            supabase_error = error
-    else:
-        supabase_error = SupabaseWriteError(
-            "No Plaid Sandbox item is available for Supabase ownership."
+    try:
+        supabase_context = _ensure_supabase_item_accounts(
+            user.user_id,
+            item["id"],
+            item["access_token"],
         )
+    except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+        supabase_error = error
 
     if supabase_context:
-        user_id, item_id, account_ids = supabase_context
+        user_id, stored_item_id, account_ids = supabase_context
         for transaction in data["added"]:
             account_id = account_ids.get(
                 transaction.get("account_id")
@@ -273,7 +351,7 @@ def simple_transactions():
             try:
                 upsert_supabase_transaction(
                     user_id,
-                    item_id,
+                    stored_item_id,
                     account_id,
                     transaction,
                 )

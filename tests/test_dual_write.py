@@ -3,9 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
 import app.main as main
+from app.auth import AuthenticatedUser
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseWriteError,
@@ -17,6 +19,7 @@ from app.supabase_client import (
 USER_ID = "00000000-0000-0000-0000-000000000001"
 ITEM_ID = "00000000-0000-0000-0000-000000000002"
 ACCOUNT_ID = "00000000-0000-0000-0000-000000000003"
+USER = AuthenticatedUser(USER_ID, "verified-user-token")
 
 
 class SupabaseQuery:
@@ -67,20 +70,8 @@ class SupabaseClient:
 
 
 class DualWriteTests(unittest.TestCase):
-    def setUp(self):
-        self.previous_access_token = main.ACCESS_TOKEN
-        self.previous_item_id = main.PLAID_ITEM_ID
-        main.ACCESS_TOKEN = "sandbox-access-token"
-        main.PLAID_ITEM_ID = "plaid-sandbox-item"
-
-    def tearDown(self):
-        main.ACCESS_TOKEN = self.previous_access_token
-        main.PLAID_ITEM_ID = self.previous_item_id
-
     def _patch_account_setup(self):
         return (
-            patch.object(main, "get_supabase_user_id", return_value=USER_ID),
-            patch.object(main, "upsert_plaid_item", return_value=ITEM_ID),
             patch.object(
                 main,
                 "get_accounts",
@@ -104,7 +95,14 @@ class DualWriteTests(unittest.TestCase):
     def test_simple_transactions_writes_sqlite_before_supabase(self):
         events = []
         account_setup = self._patch_account_setup()
-        with account_setup[0], account_setup[1], account_setup[2], account_setup[3]:
+        with account_setup[0], account_setup[1], patch.object(
+            main,
+            "_get_user_plaid_item",
+            return_value={
+                "id": ITEM_ID,
+                "access_token": "sandbox-access-token",
+            },
+        ):
             with patch.object(
                 main,
                 "get_transactions",
@@ -131,7 +129,7 @@ class DualWriteTests(unittest.TestCase):
                 "upsert_supabase_transaction",
                 side_effect=lambda *args: events.append(("supabase", args)),
             ):
-                result = main.simple_transactions()
+                result = main.simple_transactions(item_id=ITEM_ID, user=USER)
 
         self.assertEqual(len(result), 1)
         self.assertEqual([event[0] for event in events], ["sqlite", "supabase"])
@@ -140,7 +138,14 @@ class DualWriteTests(unittest.TestCase):
     def test_supabase_failure_is_reported_after_sqlite_write(self):
         save_transaction = unittest.mock.Mock()
         account_setup = self._patch_account_setup()
-        with account_setup[0], account_setup[1], account_setup[2], account_setup[3]:
+        with account_setup[0], account_setup[1], patch.object(
+            main,
+            "_get_user_plaid_item",
+            return_value={
+                "id": ITEM_ID,
+                "access_token": "sandbox-access-token",
+            },
+        ):
             with patch.object(
                 main,
                 "get_transactions",
@@ -164,11 +169,105 @@ class DualWriteTests(unittest.TestCase):
                 side_effect=SupabaseWriteError("Supabase transaction upsert failed."),
             ):
                 with self.assertRaises(HTTPException) as raised:
-                    main.simple_transactions()
+                    main.simple_transactions(item_id=ITEM_ID, user=USER)
 
         self.assertEqual(save_transaction.call_count, 1)
         self.assertEqual(raised.exception.status_code, 503)
         self.assertIn("saved to SQLite", raised.exception.detail)
+
+    def test_create_link_token_uses_authenticated_user_id(self):
+        with patch.object(
+            main,
+            "create_link_token",
+            return_value={"link_token": "short-lived-link-token"},
+        ) as create_token:
+            response = main.link_token(USER)
+
+        self.assertEqual(response, {"link_token": "short-lived-link-token"})
+        create_token.assert_called_once_with(USER_ID)
+
+    def test_plaid_link_and_item_routes_require_authentication(self):
+        client = TestClient(main.app)
+        with patch.object(main, "create_link_token") as create_token, patch.object(
+            main,
+            "list_plaid_items",
+        ) as list_items:
+            link_response = client.get("/create-link-token")
+            items_response = client.get("/plaid-items")
+
+        self.assertEqual(link_response.status_code, 401)
+        self.assertEqual(items_response.status_code, 401)
+        create_token.assert_not_called()
+        list_items.assert_not_called()
+
+    def test_plaid_item_list_excludes_token_and_plaid_item_secrets(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        try:
+            with patch.object(
+                main,
+                "list_plaid_items",
+                return_value=[
+                    {
+                        "id": ITEM_ID,
+                        "plaid_item_id": "internal-plaid-item-id",
+                        "access_token": "must-not-be-returned",
+                        "institution_id": "ins_test",
+                        "institution_name": "Sandbox Bank",
+                        "status": "active",
+                        "environment": "sandbox",
+                        "last_successful_sync_at": None,
+                        "created_at": "2026-12-14T20:00:00+00:00",
+                    }
+                ],
+            ):
+                response = client.get("/plaid-items")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["item_id"], ITEM_ID)
+        self.assertNotIn("access_token", response.text)
+        self.assertNotIn("must-not-be-returned", response.text)
+        self.assertNotIn("plaid_item_id", response.json()[0])
+
+    def test_public_token_exchange_stores_item_without_returning_access_token(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        try:
+            with patch.object(
+                main,
+                "exchange_public_token",
+                return_value={
+                    "access_token": "sandbox-access-token",
+                    "item_id": "plaid-sandbox-item",
+                },
+            ), patch.object(
+                main,
+                "store_plaid_item",
+                return_value=ITEM_ID,
+            ) as store_item, patch.object(
+                main,
+                "_ensure_supabase_item_accounts",
+            ):
+                response = client.post(
+                    "/exchange-public-token",
+                    json={"public_token": "short-lived-public-token"},
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"item_id": ITEM_ID, "status": "active"},
+        )
+        self.assertNotIn("access_token", response.json())
+        store_item.assert_called_once_with(
+            USER_ID,
+            "plaid-sandbox-item",
+            "sandbox-access-token",
+        )
 
     def test_supabase_transaction_uses_item_plaid_id_conflict_key(self):
         query = SupabaseQuery()

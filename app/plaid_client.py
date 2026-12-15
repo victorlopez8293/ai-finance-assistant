@@ -8,13 +8,13 @@ from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchan
 from plaid.model.accounts_get_request import AccountsGetRequest
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 
-import os
+from app.settings import PLAID_CLIENT_ID, PLAID_SECRET
 
 configuration = Configuration(
     host="https://sandbox.plaid.com",
     api_key={
-        "clientId": os.getenv("PLAID_CLIENT_ID"),
-        "secret": os.getenv("PLAID_SECRET"),
+        "clientId": PLAID_CLIENT_ID,
+        "secret": PLAID_SECRET,
     }
 )
 
@@ -22,10 +22,10 @@ api_client = ApiClient(configuration)
 client = plaid_api.PlaidApi(api_client)
 
 
-def create_link_token():
+def create_link_token(client_user_id):
 
     request = LinkTokenCreateRequest(
-        user={"client_user_id": "victor"},
+        user={"client_user_id": client_user_id},
         client_name="AI Finance Assistant",
         products=[Products("transactions")],
         country_codes=[CountryCode("US")],

@@ -185,14 +185,9 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 403)
 
     def test_auth_status_reports_session_without_static_owner_lookup(self):
-        with patch(
-            "app.main.get_supabase_user_id",
-            side_effect=AssertionError("Static owner must not be used."),
-        ) as static_owner:
-            result = main.auth_status(USER)
+        result = main.auth_status(USER)
 
         self.assertEqual(result, {"authenticated": True})
-        static_owner.assert_not_called()
 
     def test_auth_config_returns_only_public_configuration(self):
         with patch.object(main, "SUPABASE_URL", "https://example.supabase.co"), patch.object(

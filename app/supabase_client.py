@@ -108,24 +108,6 @@ def _get_row_id(response, operation):
     return row["id"]
 
 
-def upsert_plaid_item(user_id, plaid_item_id):
-    response = _execute(
-        get_supabase_client()
-        .table("plaid_items")
-        .upsert(
-            {
-                "user_id": user_id,
-                "plaid_item_id": plaid_item_id,
-                "status": "active",
-            },
-            on_conflict="user_id,plaid_item_id",
-        )
-        .select("id"),
-        "Plaid item upsert",
-    )
-    return _get_row_id(response, "Plaid item upsert")
-
-
 def upsert_supabase_account(user_id, item_id, account):
     plaid_account_id = account.get("account_id")
     name = account.get("name")

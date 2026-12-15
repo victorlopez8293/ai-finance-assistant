@@ -184,6 +184,69 @@
             color: #a63c36;
         }
 
+        .auth-panel {
+            width: min(100%, 420px);
+            margin: 8vh auto;
+            padding: 28px;
+            border: 1px solid #e8ece8;
+            border-radius: 16px;
+            background: #fff;
+        }
+
+        .auth-panel h2 {
+            margin-bottom: 20px;
+            font-size: 1.25rem;
+        }
+
+        .auth-form {
+            display: grid;
+            gap: 14px;
+        }
+
+        .auth-form label {
+            display: grid;
+            gap: 6px;
+            color: #536159;
+            font-size: .9rem;
+        }
+
+        .auth-form input {
+            width: 100%;
+            border: 1px solid #dfe5e0;
+            border-radius: 10px;
+            padding: 11px 12px;
+            color: #17211d;
+            font: inherit;
+        }
+
+        .auth-form button,
+        .sign-out-button {
+            border: 0;
+            border-radius: 10px;
+            padding: 11px 14px;
+            background: #315c4b;
+            color: #fff;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .auth-form button:disabled {
+            opacity: .6;
+            cursor: wait;
+        }
+
+        .auth-message {
+            min-height: 1.25em;
+            color: #a63c36;
+            font-size: .9rem;
+        }
+
+        .sign-out-button {
+            background: #e9efeb;
+            color: #315c4b;
+        }
+
         dialog {
             width: min(92vw, 520px);
             max-height: 80vh;
@@ -284,35 +347,55 @@
 
 <body>
     <main>
-        <header class="page-header">
-            <h1>AI Finance Assistant</h1>
-            <label class="month-control" for="month-select">
-                <span>Month</span>
-                <select id="month-select" aria-label="Select spending month"></select>
-            </label>
-        </header>
-
-        <section class="spending-summary" aria-live="polite">
-            <p class="eyebrow">Total spending</p>
-            <p id="total" class="total">Loading...</p>
-            <p id="period-label" class="period-label"></p>
+        <section id="login-panel" class="auth-panel" aria-labelledby="login-heading">
+            <h2 id="login-heading">Sign in</h2>
+            <form id="login-form" class="auth-form">
+                <label for="login-email">
+                    Email
+                    <input id="login-email" name="email" type="email" autocomplete="username" required>
+                </label>
+                <label for="login-password">
+                    Password
+                    <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+                </label>
+                <button id="login-button" type="submit">Sign in</button>
+                <p id="auth-message" class="auth-message" aria-live="polite"></p>
+            </form>
         </section>
 
-        <section aria-label="Spending breakdown">
-            <div class="chart-wrap">
-                <canvas id="spendingChart" aria-label="Spending by category"></canvas>
-            </div>
-        </section>
+        <div id="dashboard-panel" hidden>
+            <header class="page-header">
+                <h1>AI Finance Assistant</h1>
+                <div class="month-control">
+                    <label for="month-select">Month</label>
+                    <select id="month-select" aria-label="Select spending month"></select>
+                    <button id="sign-out" class="sign-out-button" type="button">Sign out</button>
+                </div>
+            </header>
+            <p id="dashboard-auth-message" class="auth-message" aria-live="polite"></p>
 
-        <section aria-labelledby="categories-heading">
-            <h2 id="categories-heading" class="section-heading">Top spending categories</h2>
-            <div id="categories" class="category-list"></div>
-        </section>
+            <section class="spending-summary" aria-live="polite">
+                <p class="eyebrow">Total spending</p>
+                <p id="total" class="total">Loading...</p>
+                <p id="period-label" class="period-label"></p>
+            </section>
 
-        <details class="recent-details">
-            <summary>Recent transactions</summary>
-            <div id="recent-transactions" class="transaction-list"></div>
-        </details>
+            <section aria-label="Spending breakdown">
+                <div class="chart-wrap">
+                    <canvas id="spendingChart" aria-label="Spending by category"></canvas>
+                </div>
+            </section>
+
+            <section aria-labelledby="categories-heading">
+                <h2 id="categories-heading" class="section-heading">Top spending categories</h2>
+                <div id="categories" class="category-list"></div>
+            </section>
+
+            <details class="recent-details">
+                <summary>Recent transactions</summary>
+                <div id="recent-transactions" class="transaction-list"></div>
+            </details>
+        </div>
     </main>
 
     <dialog id="category-dialog" aria-labelledby="dialog-title">
@@ -328,7 +411,9 @@
         </div>
     </dialog>
 
-    <script>
+    <script type="module">
+        import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
         const chartColors = [
             '#315c4b',
             '#6f9c82',
@@ -345,13 +430,31 @@
         });
         let categoryChart = null;
         let currentMonth = '';
+        let accessToken = null;
+        let activeUserId = null;
+        let supabaseClient = null;
 
-        async function fetchJson(url) {
-            const response = await fetch(url);
-            if (!response.ok) {
-                throw new Error(`Request failed (${response.status})`);
+        const loginPanel = document.getElementById('login-panel');
+        const dashboardPanel = document.getElementById('dashboard-panel');
+        const loginButton = document.getElementById('login-button');
+        const authMessage = document.getElementById('auth-message');
+        const dashboardAuthMessage = document.getElementById('dashboard-auth-message');
+
+        async function fetchJson(url, options = {}) {
+            const headers = new Headers(options.headers || {});
+            if (accessToken) {
+                headers.set('Authorization', `Bearer ${accessToken}`);
             }
-            return response.json();
+            const response = await fetch(url, { ...options, headers });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.detail || `Request failed (${response.status})`);
+            }
+            return result;
+        }
+
+        function setAuthMessage(message) {
+            authMessage.textContent = message;
         }
 
         function formatMonth(month) {
@@ -385,10 +488,10 @@
                 select.value = currentMonth;
             }
 
-            select.addEventListener('change', () => {
+            select.onchange = () => {
                 currentMonth = select.value;
                 loadDashboard();
-            });
+            };
         }
 
         function renderChart(data) {
@@ -582,17 +685,121 @@
             document.getElementById('category-dialog').close();
         });
 
-        loadMonths()
-            .then(loadDashboard)
-            .then(loadRecentTransactions)
-            .catch(error => {
-                document.getElementById('total').textContent = 'Unavailable';
-                document.getElementById('period-label').textContent = 'Could not load available months.';
-                const message = document.createElement('p');
-                message.className = 'error-state';
-                message.textContent = error.message;
-                document.getElementById('categories').replaceChildren(message);
-            });
+        async function activateSession(session) {
+            if (!session) {
+                accessToken = null;
+                activeUserId = null;
+                dashboardPanel.hidden = true;
+                loginPanel.hidden = false;
+                return;
+            }
+
+            accessToken = session.access_token;
+            const userId = session.user && session.user.id;
+            if (activeUserId === userId && !dashboardPanel.hidden) {
+                return;
+            }
+
+            try {
+                const status = await fetchJson('/auth/status');
+                if (!status.matches_data_owner) {
+                    await supabaseClient.auth.signOut();
+                    throw new Error('This account does not own the existing dashboard data.');
+                }
+
+                activeUserId = userId;
+                loginPanel.hidden = true;
+                dashboardPanel.hidden = false;
+                setAuthMessage('');
+                dashboardAuthMessage.textContent = '';
+                await loadMonths();
+                await loadDashboard();
+                await loadRecentTransactions();
+            } catch (error) {
+                accessToken = null;
+                activeUserId = null;
+                dashboardPanel.hidden = true;
+                loginPanel.hidden = false;
+                setAuthMessage(error.message);
+            }
+        }
+
+        async function initializeAuth() {
+            loginButton.disabled = true;
+            try {
+                const config = await fetchJson('/auth-config');
+                supabaseClient = createClient(
+                    config.supabase_url,
+                    config.anon_key,
+                    {
+                        auth: {
+                            persistSession: true,
+                            autoRefreshToken: true,
+                            detectSessionInUrl: false
+                        }
+                    }
+                );
+
+                supabaseClient.auth.onAuthStateChange((_event, session) => {
+                    window.setTimeout(() => {
+                        void activateSession(session);
+                    }, 0);
+                });
+
+                const { data, error } = await supabaseClient.auth.getSession();
+                if (error) {
+                    throw error;
+                }
+
+                loginButton.disabled = false;
+                await activateSession(data.session);
+            } catch (error) {
+                setAuthMessage(error.message);
+            }
+        }
+
+        document.getElementById('login-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            if (!supabaseClient) {
+                return;
+            }
+
+            loginButton.disabled = true;
+            setAuthMessage('');
+            try {
+                const { data, error } = await supabaseClient.auth.signInWithPassword({
+                    email: document.getElementById('login-email').value,
+                    password: document.getElementById('login-password').value
+                });
+                if (error) {
+                    throw error;
+                }
+                await activateSession(data.session);
+            } catch (error) {
+                setAuthMessage(error.message);
+            } finally {
+                loginButton.disabled = false;
+            }
+        });
+
+        document.getElementById('sign-out').addEventListener('click', async () => {
+            const button = document.getElementById('sign-out');
+            button.disabled = true;
+            try {
+                const { error } = await supabaseClient.auth.signOut();
+                if (error) {
+                    throw error;
+                }
+                await activateSession(null);
+                dashboardAuthMessage.textContent = '';
+            } catch (error) {
+                dashboardAuthMessage.textContent = error.message;
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        void initializeAuth();
     </script>
 </body>
 </html>

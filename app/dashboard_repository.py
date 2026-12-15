@@ -10,13 +10,13 @@ from app.database import (
     get_recent_transactions as get_sqlite_recent_transactions,
     get_transactions_by_category as get_sqlite_transactions_by_category,
 )
+from app.auth import AuthenticatedUser
 from app.settings import DASHBOARD_DATA_SOURCE
 from app.supabase_client import (
     SupabaseNotConfiguredError,
     SupabaseReadError,
-    get_supabase_client,
+    get_supabase_user_client,
     get_supabase_recent_transactions,
-    get_supabase_user_id,
 )
 
 
@@ -50,13 +50,14 @@ def _month_bounds(month):
 
 
 def _fetch_supabase_transactions(
+    user_id,
+    access_token,
     fields,
     month=None,
     category=None,
     order_by_date=False,
 ):
-    client = get_supabase_client()
-    user_id = get_supabase_user_id()
+    client = get_supabase_user_client(access_token)
     query = (
         client.table("transactions")
         .select(fields)
@@ -100,8 +101,10 @@ def _fetch_supabase_transactions(
         offset += PAGE_SIZE
 
 
-def get_supabase_dashboard_data(month=None):
+def get_supabase_dashboard_data(user_id, access_token, month=None):
     rows = _fetch_supabase_transactions(
+        user_id,
+        access_token,
         "category,amount",
         month=month,
     )
@@ -119,8 +122,15 @@ def get_supabase_dashboard_data(month=None):
     )
 
 
-def get_supabase_transactions_by_category(category, month=None):
+def get_supabase_transactions_by_category(
+    user_id,
+    access_token,
+    category,
+    month=None,
+):
     rows = _fetch_supabase_transactions(
+        user_id,
+        access_token,
         "merchant,amount,transaction_date",
         month=month,
         category=category,
@@ -136,8 +146,12 @@ def get_supabase_transactions_by_category(category, month=None):
     ]
 
 
-def get_supabase_available_months():
-    rows = _fetch_supabase_transactions("transaction_date")
+def get_supabase_available_months(user_id, access_token):
+    rows = _fetch_supabase_transactions(
+        user_id,
+        access_token,
+        "transaction_date",
+    )
     months = set()
     for row in rows:
         transaction_date = row.get("transaction_date")
@@ -159,42 +173,55 @@ def _read_from_supabase(operation, *args):
         ) from error
 
 
-def _read(sqlite_operation, supabase_operation, *args):
+def _read(sqlite_operation, supabase_operation, user, *args):
     if DASHBOARD_DATA_SOURCE == "sqlite":
         return sqlite_operation(*args)
     if DASHBOARD_DATA_SOURCE != "supabase":
         raise DashboardReadError(
             "DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'."
         )
-    return _read_from_supabase(supabase_operation, *args)
+    return _read_from_supabase(
+        supabase_operation,
+        user.user_id,
+        user.access_token,
+        *args,
+    )
 
 
-def get_dashboard_data(month=None):
+def get_dashboard_data(user: AuthenticatedUser, month=None):
     return _read(
         get_sqlite_dashboard_data,
         get_supabase_dashboard_data,
+        user,
         month,
     )
 
 
-def get_recent_transactions():
+def get_recent_transactions(user: AuthenticatedUser):
     return _read(
         get_sqlite_recent_transactions,
         get_supabase_recent_transactions,
+        user,
     )
 
 
-def get_transactions_by_category(category, month=None):
+def get_transactions_by_category(
+    user: AuthenticatedUser,
+    category,
+    month=None,
+):
     return _read(
         get_sqlite_transactions_by_category,
         get_supabase_transactions_by_category,
+        user,
         category,
         month,
     )
 
 
-def get_available_months():
+def get_available_months(user: AuthenticatedUser):
     return _read(
         get_sqlite_available_months,
         get_supabase_available_months,
+        user,
     )

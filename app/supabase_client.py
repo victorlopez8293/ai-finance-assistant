@@ -4,6 +4,7 @@ from postgrest.exceptions import APIError
 from uuid import UUID
 
 from app.settings import (
+    SUPABASE_ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY,
     SUPABASE_URL,
     SUPABASE_USER_ID,
@@ -50,6 +51,35 @@ def get_supabase_client():
     from supabase import create_client
 
     return create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+
+
+@lru_cache(maxsize=1)
+def get_supabase_auth_client():
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise SupabaseNotConfiguredError(
+            "Set SUPABASE_URL and SUPABASE_ANON_KEY."
+        )
+
+    from supabase import create_client
+
+    return create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
+
+
+def get_supabase_user_client(access_token):
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise SupabaseNotConfiguredError(
+            "Set SUPABASE_URL and SUPABASE_ANON_KEY."
+        )
+    if not access_token:
+        raise SupabaseNotConfiguredError(
+            "A verified Supabase access token is required."
+        )
+
+    from supabase import create_client
+
+    client = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
+    client.postgrest.auth(access_token)
+    return client
 
 
 def _execute(query, operation):
@@ -176,10 +206,8 @@ def upsert_supabase_transaction(
     _get_row_id(response, "transaction upsert")
 
 
-def get_supabase_recent_transactions():
-    client = get_supabase_client()
-    user_id = get_supabase_user_id()
-
+def get_supabase_recent_transactions(user_id, access_token):
+    client = get_supabase_user_client(access_token)
     try:
         response = (
             client.table("transactions")

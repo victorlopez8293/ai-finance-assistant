@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pathlib import Path
 from typing import Optional
@@ -15,7 +15,13 @@ from app.dashboard_repository import (
     get_recent_transactions,
     get_transactions_by_category,
 )
+from app.auth import (
+    AuthenticatedUser,
+    get_current_user,
+    get_dashboard_user,
+)
 from app.plaid_service import get_plaid_status
+from app.settings import SUPABASE_ANON_KEY, SUPABASE_URL
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseNotConfiguredError,
@@ -78,6 +84,36 @@ def index():
     )
 
     return html_file.read_text()
+
+
+@app.get("/auth-config")
+def auth_config():
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase Auth is not configured.",
+        )
+
+    return {
+        "supabase_url": SUPABASE_URL,
+        "anon_key": SUPABASE_ANON_KEY,
+    }
+
+
+@app.get("/auth/status")
+def auth_status(user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        current_owner_id = get_supabase_user_id()
+    except SupabaseNotConfiguredError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The existing dashboard owner is not configured.",
+        ) from error
+
+    return {
+        "authenticated": True,
+        "matches_data_owner": user.user_id == current_owner_id,
+    }
 
 
 @app.get("/plaid-status")
@@ -266,9 +302,12 @@ def simple_transactions():
 
 
 @app.get("/dashboard-data")
-def dashboard_data(month: Optional[str] = None):
+def dashboard_data(
+    month: Optional[str] = None,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
 
-    results = _read_dashboard_data(get_dashboard_data, month)
+    results = _read_dashboard_data(get_dashboard_data, user, month)
 
     data = []
 
@@ -283,9 +322,11 @@ def dashboard_data(month: Optional[str] = None):
 
 
 @app.get("/recent-transactions")
-def recent_transactions():
+def recent_transactions(
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
 
-    results = _read_dashboard_data(get_recent_transactions)
+    results = _read_dashboard_data(get_recent_transactions, user)
 
     data = []
 
@@ -301,10 +342,15 @@ def recent_transactions():
 
 
 @app.get("/category-transactions/{category}")
-def category_transactions(category, month: Optional[str] = None):
+def category_transactions(
+    category,
+    month: Optional[str] = None,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
 
     results = _read_dashboard_data(
         get_transactions_by_category,
+        user,
         category,
         month
     )
@@ -323,6 +369,6 @@ def category_transactions(category, month: Optional[str] = None):
 
 
 @app.get("/months")
-def months():
+def months(user: AuthenticatedUser = Depends(get_dashboard_user)):
 
-    return _read_dashboard_data(get_available_months)
+    return _read_dashboard_data(get_available_months, user)

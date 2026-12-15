@@ -6,6 +6,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 import app.main as main
+from app.auth import AuthenticatedUser
 from app.dashboard_repository import (
     DashboardReadError,
     get_available_months,
@@ -24,6 +25,7 @@ from app.supabase_client import (
 
 
 USER_ID = "00000000-0000-0000-0000-000000000001"
+USER = AuthenticatedUser(USER_ID, "verified-access-token")
 
 
 class RecentTransactionsQuery:
@@ -102,13 +104,13 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
-            "app.supabase_client.get_supabase_client",
+            "app.supabase_client.get_supabase_user_client",
             return_value=client,
-        ), patch(
-            "app.supabase_client.get_supabase_user_id",
-            return_value=USER_ID,
         ):
-            result = get_supabase_recent_transactions()
+            result = get_supabase_recent_transactions(
+                USER_ID,
+                USER.access_token,
+            )
 
         self.assertEqual(client.table_name, "transactions")
         self.assertEqual(
@@ -131,7 +133,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         ), patch(
             "app.dashboard_repository.get_sqlite_recent_transactions"
         ) as sqlite_read:
-            result = get_recent_transactions()
+            result = get_recent_transactions(USER)
 
         self.assertEqual(result, supabase_rows)
         sqlite_read.assert_not_called()
@@ -148,7 +150,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         ) as sqlite_read:
             with self.assertLogs("app.dashboard_repository", level="ERROR"):
                 with self.assertRaises(DashboardReadError):
-                    get_recent_transactions()
+                    get_recent_transactions(USER)
 
         sqlite_read.assert_not_called()
 
@@ -164,7 +166,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         ) as sqlite_read:
             with self.assertLogs("app.dashboard_repository", level="ERROR"):
                 with self.assertRaises(DashboardReadError):
-                    get_recent_transactions()
+                    get_recent_transactions(USER)
 
         sqlite_read.assert_not_called()
 
@@ -178,7 +180,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         ), patch(
             "app.dashboard_repository.get_sqlite_recent_transactions"
         ) as sqlite_read:
-            self.assertEqual(get_recent_transactions(), [])
+            self.assertEqual(get_recent_transactions(USER), [])
 
         sqlite_read.assert_not_called()
 
@@ -193,7 +195,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         ) as sqlite_read, patch(
             "app.dashboard_repository.get_supabase_recent_transactions"
         ) as supabase_read:
-            result = get_recent_transactions()
+            result = get_recent_transactions(USER)
 
         self.assertEqual(result, sqlite_rows)
         sqlite_read.assert_called_once_with()
@@ -224,16 +226,19 @@ class DashboardRepositoryTests(unittest.TestCase):
         ) as supabase_category, patch(
             "app.dashboard_repository.get_supabase_available_months"
         ) as supabase_months:
-            self.assertEqual(get_dashboard_data("2026-12"), [("FOOD", 2.0)])
             self.assertEqual(
-                get_recent_transactions(),
+                get_dashboard_data(USER, "2026-12"),
+                [("FOOD", 2.0)],
+            )
+            self.assertEqual(
+                get_recent_transactions(USER),
                 [("Market", 2.0, "2026-12-01")],
             )
             self.assertEqual(
-                get_transactions_by_category("FOOD", "2026-12"),
+                get_transactions_by_category(USER, "FOOD", "2026-12"),
                 [("Market", 2.0, "2026-12-01")],
             )
-            self.assertEqual(get_available_months(), ["2026-12"])
+            self.assertEqual(get_available_months(USER), ["2026-12"])
 
         supabase_dashboard.assert_not_called()
         supabase_recent.assert_not_called()
@@ -251,13 +256,14 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
-            "app.dashboard_repository.get_supabase_client",
+            "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
-        ), patch(
-            "app.dashboard_repository.get_supabase_user_id",
-            return_value=USER_ID,
         ):
-            result = get_supabase_dashboard_data("2026-12")
+            result = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
 
         self.assertEqual(result, [("FOOD", 20.0), ("TRAVEL", 5.0)])
         self.assertEqual(query.filters, [("user_id", USER_ID)])
@@ -274,13 +280,14 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
-            "app.dashboard_repository.get_supabase_client",
+            "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
-        ), patch(
-            "app.dashboard_repository.get_supabase_user_id",
-            return_value=USER_ID,
         ):
-            result = get_supabase_dashboard_data("2026-13")
+            result = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-13",
+            )
 
         self.assertEqual(result, [])
         self.assertEqual(query.range_calls, [])
@@ -298,13 +305,12 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
-            "app.dashboard_repository.get_supabase_client",
+            "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
-        ), patch(
-            "app.dashboard_repository.get_supabase_user_id",
-            return_value=USER_ID,
         ):
             result = get_supabase_transactions_by_category(
+                USER_ID,
+                USER.access_token,
                 "FOOD",
                 "2026-12",
             )
@@ -330,13 +336,13 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
-            "app.dashboard_repository.get_supabase_client",
+            "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
-        ), patch(
-            "app.dashboard_repository.get_supabase_user_id",
-            return_value=USER_ID,
         ):
-            result = get_supabase_available_months()
+            result = get_supabase_available_months(
+                USER_ID,
+                USER.access_token,
+            )
 
         self.assertEqual(result, ["2026-12", "2026-10"])
 
@@ -350,13 +356,13 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
-            "app.dashboard_repository.get_supabase_client",
+            "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
-        ), patch(
-            "app.dashboard_repository.get_supabase_user_id",
-            return_value=USER_ID,
         ):
-            result = get_supabase_available_months()
+            result = get_supabase_available_months(
+                USER_ID,
+                USER.access_token,
+            )
 
         self.assertEqual(result, ["2026-12", "2026-10"])
         self.assertEqual(query.range_calls, [(0, 999), (1000, 1999)])
@@ -364,7 +370,7 @@ class DashboardRepositoryTests(unittest.TestCase):
     def test_recent_transactions_route_preserves_response_shape(self):
         rows = [("Market", 12.34, "2026-12-10")]
         with patch.object(main, "get_recent_transactions", return_value=rows):
-            result = main.recent_transactions()
+            result = main.recent_transactions(USER)
 
         self.assertEqual(
             result,
@@ -383,11 +389,11 @@ class DashboardRepositoryTests(unittest.TestCase):
             return_value=[("Market", 12.34, "2026-12-10")],
         ):
             self.assertEqual(
-                main.dashboard_data("2026-12"),
+                main.dashboard_data("2026-12", USER),
                 [{"category": "FOOD", "amount": 12.35}],
             )
             self.assertEqual(
-                main.category_transactions("FOOD", "2026-12"),
+                main.category_transactions("FOOD", "2026-12", USER),
                 [{"merchant": "Market", "amount": 12.34, "date": "2026-12-10"}],
             )
 
@@ -397,7 +403,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             "get_available_months",
             return_value=["2026-12", "2026-11"],
         ):
-            self.assertEqual(main.months(), ["2026-12", "2026-11"])
+            self.assertEqual(main.months(USER), ["2026-12", "2026-11"])
 
     def test_dashboard_routes_return_service_unavailable_on_supabase_error(self):
         with patch.object(
@@ -406,7 +412,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             side_effect=DashboardReadError("Supabase unavailable."),
         ):
             with self.assertRaises(HTTPException) as raised:
-                main.dashboard_data("2026-12")
+                main.dashboard_data("2026-12", USER)
 
         self.assertEqual(raised.exception.status_code, 503)
 

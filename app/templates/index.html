@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AI Finance Assistant</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
 
     <style>
         :root {
@@ -106,6 +107,71 @@
             font-size: 1.05rem;
             font-weight: 620;
             letter-spacing: -.025em;
+        }
+
+        .bank-connections {
+            margin-bottom: 30px;
+            padding-bottom: 24px;
+            border-bottom: 1px solid #e5eae6;
+        }
+
+        .bank-connections-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 12px;
+        }
+
+        .bank-connections-header .section-heading {
+            margin-bottom: 0;
+        }
+
+        .connect-bank-button {
+            flex: 0 0 auto;
+            border: 0;
+            border-radius: 10px;
+            padding: 11px 14px;
+            background: #315c4b;
+            color: #fff;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .connect-bank-button:disabled {
+            opacity: .6;
+            cursor: wait;
+        }
+
+        .auth-message.success {
+            color: #315c4b;
+        }
+
+        .plaid-item-list {
+            display: grid;
+            gap: 8px;
+        }
+
+        .plaid-item-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 13px 15px;
+            border: 1px solid #e8ece8;
+            border-radius: 12px;
+            background: #fff;
+        }
+
+        .plaid-item-name {
+            font-weight: 550;
+        }
+
+        .plaid-item-meta {
+            margin-top: 4px;
+            color: #87928b;
+            font-size: .85rem;
         }
 
         .category-list {
@@ -374,6 +440,16 @@
             </header>
             <p id="dashboard-auth-message" class="auth-message" aria-live="polite"></p>
 
+            <section class="bank-connections" aria-labelledby="banks-heading">
+                <div class="bank-connections-header">
+                    <h2 id="banks-heading" class="section-heading">Connected institutions</h2>
+                    <button id="connect-bank-button" class="connect-bank-button" type="button">
+                        Connect Bank
+                    </button>
+                </div>
+                <div id="plaid-items" class="plaid-item-list" aria-live="polite"></div>
+            </section>
+
             <section class="spending-summary" aria-live="polite">
                 <p class="eyebrow">Total spending</p>
                 <p id="total" class="total">Loading...</p>
@@ -437,8 +513,10 @@
         const loginPanel = document.getElementById('login-panel');
         const dashboardPanel = document.getElementById('dashboard-panel');
         const loginButton = document.getElementById('login-button');
+        const connectBankButton = document.getElementById('connect-bank-button');
         const authMessage = document.getElementById('auth-message');
         const dashboardAuthMessage = document.getElementById('dashboard-auth-message');
+        const plaidItemsContainer = document.getElementById('plaid-items');
 
         async function fetchJson(url, options = {}) {
             const headers = new Headers(options.headers || {});
@@ -455,6 +533,130 @@
 
         function setAuthMessage(message) {
             authMessage.textContent = message;
+        }
+
+        function setDashboardMessage(message, isError = false) {
+            dashboardAuthMessage.textContent = message;
+            dashboardAuthMessage.classList.toggle('success', Boolean(message) && !isError);
+        }
+
+        function renderPlaidItems(items) {
+            plaidItemsContainer.replaceChildren();
+
+            if (items.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'empty-state';
+                empty.textContent = 'No institutions connected yet.';
+                plaidItemsContainer.append(empty);
+                return;
+            }
+
+            items.forEach(item => {
+                const row = document.createElement('div');
+                row.className = 'plaid-item-row';
+
+                const details = document.createElement('div');
+                const name = document.createElement('p');
+                name.className = 'plaid-item-name';
+                name.textContent = item.institution_name || 'Connected institution';
+
+                const metadata = document.createElement('p');
+                metadata.className = 'plaid-item-meta';
+                metadata.textContent = `${item.status} · ${item.environment}`;
+                details.append(name, metadata);
+                row.append(details);
+                plaidItemsContainer.append(row);
+            });
+        }
+
+        async function loadPlaidItems() {
+            try {
+                const items = await fetchJson('/plaid-items');
+                if (!Array.isArray(items)) {
+                    throw new Error('The linked institutions response was invalid.');
+                }
+                renderPlaidItems(items);
+                return true;
+            } catch (error) {
+                const message = document.createElement('p');
+                message.className = 'error-state';
+                message.textContent = error.message;
+                plaidItemsContainer.replaceChildren(message);
+                return false;
+            }
+        }
+
+        async function connectBank() {
+            if (!accessToken || connectBankButton.disabled) {
+                return;
+            }
+
+            connectBankButton.disabled = true;
+            setDashboardMessage('');
+
+            try {
+                if (!window.Plaid || typeof window.Plaid.create !== 'function') {
+                    throw new Error('Plaid Link could not be loaded. Please try again.');
+                }
+
+                const linkTokenResponse = await fetchJson('/create-link-token');
+                if (!linkTokenResponse.link_token) {
+                    throw new Error('The server did not return a Plaid Link token.');
+                }
+
+                let exchangeStarted = false;
+                const linkHandler = window.Plaid.create({
+                    token: linkTokenResponse.link_token,
+                    onSuccess: async publicToken => {
+                        if (exchangeStarted) {
+                            return;
+                        }
+                        exchangeStarted = true;
+                        setDashboardMessage('Finishing bank connection...');
+
+                        try {
+                            await fetchJson('/exchange-public-token', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ public_token: publicToken })
+                            });
+
+                            if (await loadPlaidItems()) {
+                                setDashboardMessage('Bank connected successfully.');
+                            } else {
+                                setDashboardMessage(
+                                    'Bank connected, but the linked institution list could not be refreshed.',
+                                    true
+                                );
+                            }
+                        } catch (error) {
+                            await loadPlaidItems();
+                            setDashboardMessage(error.message, true);
+                        } finally {
+                            connectBankButton.disabled = false;
+                        }
+                    },
+                    onExit: error => {
+                        if (exchangeStarted) {
+                            return;
+                        }
+
+                        if (error) {
+                            setDashboardMessage(
+                                error.display_message || error.error_message || 'Plaid Link could not be completed.',
+                                true
+                            );
+                        } else {
+                            setDashboardMessage('Bank connection cancelled.');
+                        }
+                        connectBankButton.disabled = false;
+                    }
+                });
+                linkHandler.open();
+            } catch (error) {
+                setDashboardMessage(error.message, true);
+                connectBankButton.disabled = false;
+            }
         }
 
         function formatMonth(month) {
@@ -710,7 +912,8 @@
                 loginPanel.hidden = true;
                 dashboardPanel.hidden = false;
                 setAuthMessage('');
-                dashboardAuthMessage.textContent = '';
+                setDashboardMessage('');
+                await loadPlaidItems();
                 await loadMonths();
                 await loadDashboard();
                 await loadRecentTransactions();
@@ -790,13 +993,15 @@
                     throw error;
                 }
                 await activateSession(null);
-                dashboardAuthMessage.textContent = '';
+                setDashboardMessage('');
             } catch (error) {
-                dashboardAuthMessage.textContent = error.message;
+                setDashboardMessage(error.message, true);
             } finally {
                 button.disabled = false;
             }
         });
+
+        connectBankButton.addEventListener('click', connectBank);
 
         void initializeAuth();
     </script>

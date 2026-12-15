@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from plaid.api import plaid_api
 from plaid.configuration import Configuration
 from plaid.api_client import ApiClient
@@ -8,21 +10,64 @@ from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchan
 from plaid.model.accounts_get_request import AccountsGetRequest
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 
-from app.settings import PLAID_CLIENT_ID, PLAID_SECRET
-
-configuration = Configuration(
-    host="https://sandbox.plaid.com",
-    api_key={
-        "clientId": PLAID_CLIENT_ID,
-        "secret": PLAID_SECRET,
-    }
+from app.settings import (
+    PLAID_DEVELOPMENT_CLIENT_ID,
+    PLAID_DEVELOPMENT_SECRET,
+    PLAID_PRODUCTION_CLIENT_ID,
+    PLAID_PRODUCTION_SECRET,
+    PLAID_SANDBOX_CLIENT_ID,
+    PLAID_SANDBOX_SECRET,
 )
 
-api_client = ApiClient(configuration)
-client = plaid_api.PlaidApi(api_client)
+
+class PlaidEnvironmentNotConfiguredError(Exception):
+    pass
 
 
-def create_link_token(client_user_id):
+_ENVIRONMENT_CONFIG = {
+    "sandbox": (
+        "https://sandbox.plaid.com",
+        PLAID_SANDBOX_CLIENT_ID,
+        PLAID_SANDBOX_SECRET,
+    ),
+    "development": (
+        "https://development.plaid.com",
+        PLAID_DEVELOPMENT_CLIENT_ID,
+        PLAID_DEVELOPMENT_SECRET,
+    ),
+    "production": (
+        "https://production.plaid.com",
+        PLAID_PRODUCTION_CLIENT_ID,
+        PLAID_PRODUCTION_SECRET,
+    ),
+}
+
+
+@lru_cache(maxsize=3)
+def get_plaid_client(environment):
+    configuration_values = _ENVIRONMENT_CONFIG.get(environment)
+    if configuration_values is None:
+        raise PlaidEnvironmentNotConfiguredError(
+            "The requested Plaid environment is not supported."
+        )
+
+    host, client_id, secret = configuration_values
+    if not client_id or not secret:
+        raise PlaidEnvironmentNotConfiguredError(
+            f"Plaid credentials are not configured for {environment}."
+        )
+
+    configuration = Configuration(
+        host=host,
+        api_key={
+            "clientId": client_id,
+            "secret": secret,
+        },
+    )
+    return plaid_api.PlaidApi(ApiClient(configuration))
+
+
+def create_link_token(client_user_id, environment="sandbox"):
 
     request = LinkTokenCreateRequest(
         user={"client_user_id": client_user_id},
@@ -32,37 +77,37 @@ def create_link_token(client_user_id):
         language="en"
     )
 
-    response = client.link_token_create(request)
+    response = get_plaid_client(environment).link_token_create(request)
 
     return response.to_dict()
 
 
-def exchange_public_token(public_token):
+def exchange_public_token(public_token, environment="sandbox"):
 
     request = ItemPublicTokenExchangeRequest(
         public_token=public_token
     )
 
-    response = client.item_public_token_exchange(request)
+    response = get_plaid_client(environment).item_public_token_exchange(request)
 
     return response.to_dict()
 
-def get_accounts(access_token):
+def get_accounts(access_token, environment="sandbox"):
 
     request = AccountsGetRequest(
         access_token=access_token
     )
 
-    response = client.accounts_get(request)
+    response = get_plaid_client(environment).accounts_get(request)
 
     return response.to_dict()
 
-def get_transactions(access_token):
+def get_transactions(access_token, environment="sandbox"):
 
     request = TransactionsSyncRequest(
         access_token=access_token
     )
 
-    response = client.transactions_sync(request)
+    response = get_plaid_client(environment).transactions_sync(request)
 
     return response.to_dict()

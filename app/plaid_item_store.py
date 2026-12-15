@@ -56,14 +56,20 @@ def _run_query(operation, query):
         ) from error
 
 
-def store_plaid_item(user_id, plaid_item_id, access_token):
+def store_plaid_item(
+    user_id,
+    plaid_item_id,
+    access_token,
+    environment=None,
+):
+    environment = PLAID_ENV if environment is None else environment
     if not user_id or not plaid_item_id or not access_token:
         raise PlaidItemStoreError(
             "Plaid Item ownership and credentials are required."
         )
-    if PLAID_ENV not in _SUPPORTED_ENVIRONMENTS:
+    if environment not in _SUPPORTED_ENVIRONMENTS:
         raise PlaidItemStoreNotConfiguredError(
-            "PLAID_ENV must be sandbox, development, or production."
+            "The Plaid Item environment must be sandbox, development, or production."
         )
 
     ciphertext = _get_fernet().encrypt(access_token.encode("utf-8")).decode("ascii")
@@ -74,7 +80,7 @@ def store_plaid_item(user_id, plaid_item_id, access_token):
             {
                 "p_user_id": user_id,
                 "p_plaid_item_id": plaid_item_id,
-                "p_environment": PLAID_ENV,
+                "p_environment": environment,
                 "p_access_token_ciphertext": ciphertext,
                 "p_key_version": _TOKEN_KEY_VERSION,
             },
@@ -93,14 +99,13 @@ def store_plaid_item(user_id, plaid_item_id, access_token):
     return item_id
 
 
-def list_plaid_items(user_id):
-    if PLAID_ENV not in _SUPPORTED_ENVIRONMENTS:
+def list_plaid_items(user_id, environment=None):
+    if environment is not None and environment not in _SUPPORTED_ENVIRONMENTS:
         raise PlaidItemStoreNotConfiguredError(
-            "PLAID_ENV must be sandbox, development, or production."
+            "The Plaid Item environment must be sandbox, development, or production."
         )
 
-    response = _run_query(
-        "listing",
+    query = (
         get_supabase_client()
         .table("plaid_items")
         .select(
@@ -108,8 +113,13 @@ def list_plaid_items(user_id):
             "last_successful_sync_at,created_at"
         )
         .eq("user_id", user_id)
-        .eq("environment", PLAID_ENV)
-        .order("created_at", desc=True),
+    )
+    if environment is not None:
+        query = query.eq("environment", environment)
+
+    response = _run_query(
+        "listing",
+        query.order("created_at", desc=True),
     )
     return response.data or []
 

@@ -4,6 +4,7 @@ from postgrest.exceptions import APIError
 from uuid import UUID
 
 from app.settings import (
+    DASHBOARD_PLAID_ENV,
     SUPABASE_ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY,
     SUPABASE_URL,
@@ -189,12 +190,21 @@ def upsert_supabase_transaction(
 
 
 def get_supabase_recent_transactions(user_id, access_token):
+    if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+        raise SupabaseReadError(
+            "DASHBOARD_PLAID_ENV is not supported."
+        )
+
     client = get_supabase_user_client(access_token)
     try:
         response = (
             client.table("transactions")
-            .select("merchant,amount,transaction_date")
+            .select(
+                "merchant,amount,transaction_date,"
+                "plaid_items!transactions_item_owner_fk!inner(environment)"
+            )
             .eq("user_id", user_id)
+            .eq("plaid_items.environment", DASHBOARD_PLAID_ENV)
             .order("transaction_date", desc=True)
             .limit(10)
             .execute()

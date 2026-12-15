@@ -104,6 +104,9 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
+            "app.supabase_client.DASHBOARD_PLAID_ENV",
+            "production",
+        ), patch(
             "app.supabase_client.get_supabase_user_client",
             return_value=client,
         ):
@@ -115,9 +118,16 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(client.table_name, "transactions")
         self.assertEqual(
             query.selected_fields,
-            "merchant,amount,transaction_date",
+            "merchant,amount,transaction_date,"
+            "plaid_items!transactions_item_owner_fk!inner(environment)",
         )
-        self.assertEqual(query.filters, [("user_id", USER_ID)])
+        self.assertEqual(
+            query.filters,
+            [
+                ("user_id", USER_ID),
+                ("plaid_items.environment", "production"),
+            ],
+        )
         self.assertEqual(query.ordering, [("transaction_date", True)])
         self.assertEqual(query.row_limit, 10)
         self.assertEqual(result, [("Market", 12.34, "2026-12-10")])
@@ -198,7 +208,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             result = get_recent_transactions(USER)
 
         self.assertEqual(result, sqlite_rows)
-        sqlite_read.assert_called_once_with()
+        sqlite_read.assert_called_once_with(environment="sandbox")
         supabase_read.assert_not_called()
 
     def test_explicit_rollback_uses_sqlite_for_every_dashboard_read(self):
@@ -266,7 +276,13 @@ class DashboardRepositoryTests(unittest.TestCase):
             )
 
         self.assertEqual(result, [("FOOD", 20.0), ("TRAVEL", 5.0)])
-        self.assertEqual(query.filters, [("user_id", USER_ID)])
+        self.assertEqual(
+            query.filters,
+            [
+                ("user_id", USER_ID),
+                ("plaid_items.environment", "sandbox"),
+            ],
+        )
         self.assertEqual(
             query.date_filters,
             [
@@ -318,7 +334,11 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(result, [("Market", 12.34, "2026-12-10")])
         self.assertEqual(
             query.filters,
-            [("user_id", USER_ID), ("category", "FOOD")],
+            [
+                ("user_id", USER_ID),
+                ("plaid_items.environment", "sandbox"),
+                ("category", "FOOD"),
+            ],
         )
         self.assertEqual(
             query.ordering,
@@ -366,6 +386,34 @@ class DashboardRepositoryTests(unittest.TestCase):
 
         self.assertEqual(result, ["2026-12", "2026-10"])
         self.assertEqual(query.range_calls, [(0, 999), (1000, 1999)])
+
+    def test_dashboard_query_filters_production_before_pagination(self):
+        query = RecentTransactionsQuery(
+            rows=[{"category": "FOOD", "amount": Decimal("12.34")}]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV",
+            "production",
+        ), patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            result = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+            )
+
+        self.assertEqual(result, [("FOOD", 12.34)])
+        self.assertEqual(
+            query.filters,
+            [
+                ("user_id", USER_ID),
+                ("plaid_items.environment", "production"),
+            ],
+        )
+        self.assertEqual(query.range_calls, [(0, 999)])
 
     def test_recent_transactions_route_preserves_response_shape(self):
         rows = [("Market", 12.34, "2026-12-10")]

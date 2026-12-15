@@ -15,8 +15,36 @@ SUPABASE_SERVICE_ROLE_KEY = os.getenv(
 SUPABASE_USER_ID = os.getenv("SUPABASE_USER_ID", "").strip()
 PLAID_CLIENT_ID = os.getenv("PLAID_CLIENT_ID", "").strip()
 PLAID_SECRET = os.getenv("PLAID_SECRET", "").strip()
+PLAID_SANDBOX_CLIENT_ID = os.getenv(
+    "PLAID_SANDBOX_CLIENT_ID",
+    PLAID_CLIENT_ID,
+).strip()
+PLAID_SANDBOX_SECRET = os.getenv(
+    "PLAID_SANDBOX_SECRET",
+    PLAID_SECRET,
+).strip()
+PLAID_DEVELOPMENT_CLIENT_ID = os.getenv(
+    "PLAID_DEVELOPMENT_CLIENT_ID",
+    PLAID_CLIENT_ID,
+).strip()
+PLAID_DEVELOPMENT_SECRET = os.getenv(
+    "PLAID_DEVELOPMENT_SECRET",
+    "",
+).strip()
+PLAID_PRODUCTION_CLIENT_ID = os.getenv(
+    "PLAID_PRODUCTION_CLIENT_ID",
+    PLAID_CLIENT_ID,
+).strip()
+PLAID_PRODUCTION_SECRET = os.getenv(
+    "PLAID_PRODUCTION_SECRET",
+    "",
+).strip()
 PLAID_ENV = (
     os.getenv("PLAID_ENV", "sandbox").strip().lower()
+    or "sandbox"
+)
+DASHBOARD_PLAID_ENV = (
+    os.getenv("DASHBOARD_PLAID_ENV", "sandbox").strip().lower()
     or "sandbox"
 )
 PLAID_TOKEN_ENCRYPTION_KEY = os.getenv(

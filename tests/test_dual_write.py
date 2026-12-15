@@ -101,6 +101,7 @@ class DualWriteTests(unittest.TestCase):
             return_value={
                 "id": ITEM_ID,
                 "access_token": "sandbox-access-token",
+                "environment": "sandbox",
             },
         ):
             with patch.object(
@@ -123,7 +124,9 @@ class DualWriteTests(unittest.TestCase):
             ), patch.object(
                 main,
                 "save_transaction",
-                side_effect=lambda *args: events.append(("sqlite", args)),
+                side_effect=lambda *args, **kwargs: events.append(
+                    ("sqlite", args, kwargs)
+                ),
             ), patch.object(
                 main,
                 "upsert_supabase_transaction",
@@ -133,6 +136,10 @@ class DualWriteTests(unittest.TestCase):
 
         self.assertEqual(len(result), 1)
         self.assertEqual([event[0] for event in events], ["sqlite", "supabase"])
+        self.assertEqual(
+            events[0][2],
+            {"environment": "sandbox", "item_id": ITEM_ID},
+        )
         self.assertEqual(events[1][1][0:3], (USER_ID, ITEM_ID, ACCOUNT_ID))
 
     def test_supabase_failure_is_reported_after_sqlite_write(self):
@@ -144,6 +151,7 @@ class DualWriteTests(unittest.TestCase):
             return_value={
                 "id": ITEM_ID,
                 "access_token": "sandbox-access-token",
+                "environment": "sandbox",
             },
         ):
             with patch.object(
@@ -184,7 +192,7 @@ class DualWriteTests(unittest.TestCase):
             response = main.link_token(USER)
 
         self.assertEqual(response, {"link_token": "short-lived-link-token"})
-        create_token.assert_called_once_with(USER_ID)
+        create_token.assert_called_once_with(USER_ID, "sandbox")
 
     def test_plaid_link_and_item_routes_require_authentication(self):
         client = TestClient(main.app)
@@ -267,6 +275,7 @@ class DualWriteTests(unittest.TestCase):
             USER_ID,
             "plaid-sandbox-item",
             "sandbox-access-token",
+            "sandbox",
         )
 
     def test_supabase_transaction_uses_item_plaid_id_conflict_key(self):

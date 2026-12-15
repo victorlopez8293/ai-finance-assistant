@@ -31,7 +31,7 @@ from app.plaid_item_store import (
     store_plaid_item,
 )
 from app.plaid_service import get_plaid_status
-from app.settings import SUPABASE_ANON_KEY, SUPABASE_URL
+from app.settings import PLAID_ENV, SUPABASE_ANON_KEY, SUPABASE_URL
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseNotConfiguredError,
@@ -42,6 +42,7 @@ from app.supabase_client import (
 )
 
 from app.plaid_client import (
+    PlaidEnvironmentNotConfiguredError,
     create_link_token,
     exchange_public_token,
     get_accounts,
@@ -53,8 +54,18 @@ app = FastAPI()
 create_tables()
 
 
-def _ensure_supabase_item_accounts(user_id, item_id, access_token):
-    accounts_data = get_accounts(access_token)
+def _call_plaid(operation, *args):
+    try:
+        return operation(*args)
+    except PlaidEnvironmentNotConfiguredError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid is not configured for the requested environment.",
+        ) from error
+
+
+def _ensure_supabase_item_accounts(user_id, item_id, access_token, environment):
+    accounts_data = _call_plaid(get_accounts, access_token, environment)
 
     account_ids = {}
     for account in accounts_data["accounts"]:
@@ -168,7 +179,7 @@ def supabase_status():
 
 @app.get("/create-link-token")
 def link_token(user: AuthenticatedUser = Depends(get_current_user)):
-    return create_link_token(user.user_id)
+    return _call_plaid(create_link_token, user.user_id, PLAID_ENV)
 
 
 @app.post("/exchange-public-token")
@@ -189,7 +200,7 @@ async def exchange_token(
             detail="A Plaid public token is required.",
         )
 
-    result = exchange_public_token(public_token)
+    result = _call_plaid(exchange_public_token, public_token, PLAID_ENV)
     access_token = result.get("access_token")
     plaid_item_id = result.get("item_id")
     if not access_token or not plaid_item_id:
@@ -203,6 +214,7 @@ async def exchange_token(
             user.user_id,
             plaid_item_id,
             access_token,
+            PLAID_ENV,
         )
     except (PlaidItemStoreNotConfiguredError, SupabaseNotConfiguredError) as error:
         raise HTTPException(
@@ -220,6 +232,7 @@ async def exchange_token(
             user.user_id,
             item_id,
             access_token,
+            PLAID_ENV,
         )
     except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
         raise HTTPException(
@@ -268,7 +281,11 @@ def accounts(
     user: AuthenticatedUser = Depends(get_current_user),
 ):
     item = _get_user_plaid_item(user.user_id, item_id)
-    return get_accounts(item["access_token"])
+    return _call_plaid(
+        get_accounts,
+        item["access_token"],
+        item["environment"],
+    )
 
 
 @app.get("/transactions")
@@ -277,7 +294,11 @@ def transactions(
     user: AuthenticatedUser = Depends(get_current_user),
 ):
     item = _get_user_plaid_item(user.user_id, item_id)
-    return get_transactions(item["access_token"])
+    return _call_plaid(
+        get_transactions,
+        item["access_token"],
+        item["environment"],
+    )
 
 
 @app.get("/simple-transactions")
@@ -287,8 +308,10 @@ def simple_transactions(
 ):
     item = _get_user_plaid_item(user.user_id, item_id)
 
-    data = get_transactions(
-        item["access_token"]
+    data = _call_plaid(
+        get_transactions,
+        item["access_token"],
+        item["environment"],
     )
 
     transactions = []
@@ -308,6 +331,8 @@ def simple_transactions(
             transaction.get("amount"),
             transaction.get("date"),
             category,
+            environment=item["environment"],
+            item_id=item["id"],
         )
 
         transactions.append({
@@ -332,6 +357,7 @@ def simple_transactions(
             user.user_id,
             item["id"],
             item["access_token"],
+            item["environment"],
         )
     except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
         supabase_error = error

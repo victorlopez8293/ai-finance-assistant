@@ -11,7 +11,7 @@ from app.database import (
     get_transactions_by_category as get_sqlite_transactions_by_category,
 )
 from app.auth import AuthenticatedUser
-from app.settings import DASHBOARD_DATA_SOURCE
+from app.settings import DASHBOARD_DATA_SOURCE, DASHBOARD_PLAID_ENV
 from app.supabase_client import (
     SupabaseNotConfiguredError,
     SupabaseReadError,
@@ -49,6 +49,14 @@ def _month_bounds(month):
     return parsed_month.strftime("%Y-%m-01"), next_month.strftime("%Y-%m-%d")
 
 
+def _dashboard_environment():
+    if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+        raise DashboardReadError(
+            "DASHBOARD_PLAID_ENV must be sandbox, development, or production."
+        )
+    return DASHBOARD_PLAID_ENV
+
+
 def _fetch_supabase_transactions(
     user_id,
     access_token,
@@ -56,12 +64,27 @@ def _fetch_supabase_transactions(
     month=None,
     category=None,
     order_by_date=False,
+    environment=None,
 ):
+    environment = (
+        _dashboard_environment()
+        if environment is None
+        else environment
+    )
+    if environment not in {"sandbox", "development", "production"}:
+        raise DashboardReadError(
+            "The requested dashboard environment is not supported."
+        )
+
     client = get_supabase_user_client(access_token)
     query = (
         client.table("transactions")
-        .select(fields)
+        .select(
+            f"{fields},"
+            "plaid_items!transactions_item_owner_fk!inner(environment)"
+        )
         .eq("user_id", user_id)
+        .eq("plaid_items.environment", environment)
     )
 
     if category is not None:
@@ -174,8 +197,9 @@ def _read_from_supabase(operation, *args):
 
 
 def _read(sqlite_operation, supabase_operation, user, *args):
+    environment = _dashboard_environment()
     if DASHBOARD_DATA_SOURCE == "sqlite":
-        return sqlite_operation(*args)
+        return sqlite_operation(*args, environment=environment)
     if DASHBOARD_DATA_SOURCE != "supabase":
         raise DashboardReadError(
             "DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'."

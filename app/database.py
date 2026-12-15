@@ -1,29 +1,123 @@
 import sqlite3
 
+
 DB_NAME = "finance_assistant.db"
+_ENVIRONMENTS = {"sandbox", "development", "production"}
 
 
 def get_connection():
     return sqlite3.connect(DB_NAME)
 
 
-def create_tables():
-
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS transactions (
-        id TEXT PRIMARY KEY,
-        merchant TEXT,
-        amount REAL,
-        transaction_date TEXT,
-        category TEXT
+def _create_transactions_table(cursor, table_name="transactions"):
+    cursor.execute(
+        f"""
+        CREATE TABLE {table_name} (
+            id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            environment TEXT NOT NULL
+                CHECK (environment IN ('sandbox', 'development', 'production')),
+            merchant TEXT,
+            amount REAL,
+            transaction_date TEXT,
+            category TEXT,
+            PRIMARY KEY (environment, item_id, id)
+        )
+        """
     )
-    """)
 
-    conn.commit()
-    conn.close()
+
+def _migrate_transactions_table(cursor):
+    cursor.execute(
+        "SELECT name FROM sqlite_master "
+        "WHERE type = 'table' AND name = 'transactions'"
+    )
+    if cursor.fetchone() is None:
+        _create_transactions_table(cursor)
+        return
+
+    cursor.execute("PRAGMA table_info(transactions)")
+    columns = cursor.fetchall()
+    column_names = {column[1] for column in columns}
+    primary_key = [
+        name
+        for _, name in sorted(
+            (column[5], column[1])
+            for column in columns
+            if column[5]
+        )
+    ]
+    if (
+        "environment" in column_names
+        and "item_id" in column_names
+        and primary_key == ["environment", "item_id", "id"]
+    ):
+        return
+
+    environment_expression = (
+        "COALESCE(environment, 'sandbox')"
+        if "environment" in column_names
+        else "'sandbox'"
+    )
+    item_expression = (
+        "COALESCE(item_id, 'legacy-unassigned')"
+        if "item_id" in column_names
+        else "'legacy-unassigned'"
+    )
+    _create_transactions_table(cursor, "transactions_environment_migration")
+    cursor.execute(
+        f"""
+        INSERT INTO transactions_environment_migration (
+            id,
+            item_id,
+            environment,
+            merchant,
+            amount,
+            transaction_date,
+            category
+        )
+        SELECT
+            id,
+            {item_expression},
+            {environment_expression},
+            merchant,
+            amount,
+            transaction_date,
+            category
+        FROM transactions
+        """
+    )
+    cursor.execute("DROP TABLE transactions")
+    cursor.execute(
+        "ALTER TABLE transactions_environment_migration "
+        "RENAME TO transactions"
+    )
+
+
+def create_tables():
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("BEGIN")
+        _migrate_transactions_table(cursor)
+        cursor.execute(
+            """
+            CREATE INDEX IF NOT EXISTS transactions_environment_date_idx
+            ON transactions (environment, transaction_date DESC)
+            """
+        )
+        cursor.execute(
+            """
+            CREATE INDEX IF NOT EXISTS transactions_environment_category_date_idx
+            ON transactions (environment, category, transaction_date DESC)
+            """
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def save_transaction(
@@ -31,136 +125,151 @@ def save_transaction(
     merchant,
     amount,
     transaction_date,
-    category
+    category,
+    environment="sandbox",
+    item_id="legacy-unassigned",
 ):
+    if environment not in _ENVIRONMENTS:
+        raise ValueError("Unsupported transaction environment.")
+    if not item_id:
+        raise ValueError("A Plaid Item ID is required.")
 
     conn = get_connection()
-    cursor = conn.cursor()
+    try:
+        conn.execute(
+            """
+            INSERT INTO transactions (
+                id,
+                item_id,
+                environment,
+                merchant,
+                amount,
+                transaction_date,
+                category
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (environment, item_id, id) DO UPDATE SET
+                merchant = excluded.merchant,
+                amount = excluded.amount,
+                transaction_date = excluded.transaction_date,
+                category = excluded.category
+            """,
+            (
+                transaction_id,
+                item_id,
+                environment,
+                merchant,
+                amount,
+                transaction_date,
+                category,
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
-    cursor.execute("""
-    INSERT OR REPLACE INTO transactions
-    (
-        id,
-        merchant,
-        amount,
-        transaction_date,
-        category
-    )
-    VALUES (?, ?, ?, ?, ?)
-    """,
-    (
-        transaction_id,
-        merchant,
-        amount,
-        transaction_date,
-        category
-    ))
 
-    conn.commit()
-    conn.close()
-
-def get_dashboard_data(month=None):
-
+def get_dashboard_data(month=None, environment="sandbox"):
     conn = get_connection()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
+        if month:
+            cursor.execute(
+                """
+                SELECT category, SUM(amount)
+                FROM transactions
+                WHERE environment = ?
+                  AND substr(transaction_date, 1, 7) = ?
+                GROUP BY category
+                """,
+                (environment, month),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT category, SUM(amount)
+                FROM transactions
+                WHERE environment = ?
+                GROUP BY category
+                """,
+                (environment,),
+            )
+        return cursor.fetchall()
+    finally:
+        conn.close()
 
-    if month:
 
-        cursor.execute("""
-        SELECT category,
-               SUM(amount)
-        FROM transactions
-        WHERE substr(
-            transaction_date,
-            1,
-            7
-        ) = ?
-        GROUP BY category
-        """, (month,))
-
-    else:
-
-        cursor.execute("""
-        SELECT category,
-               SUM(amount)
-        FROM transactions
-        GROUP BY category
-        """)
-
-    results = cursor.fetchall()
-
-    conn.close()
-
-    return results
-
-def get_recent_transactions():
-
+def get_recent_transactions(environment="sandbox"):
     conn = get_connection()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT merchant, amount, transaction_date
+            FROM transactions
+            WHERE environment = ?
+            ORDER BY transaction_date DESC
+            LIMIT 10
+            """,
+            (environment,),
+        )
+        return cursor.fetchall()
+    finally:
+        conn.close()
 
-    cursor.execute("""
-    SELECT merchant,
-           amount,
-           transaction_date
-    FROM transactions
-    ORDER BY transaction_date DESC
-    LIMIT 10
-    """)
 
-    results = cursor.fetchall()
-
-    conn.close()
-
-    return results
-
-def get_transactions_by_category(category, month=None):
-
+def get_transactions_by_category(
+    category,
+    month=None,
+    environment="sandbox",
+):
     conn = get_connection()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
+        if month:
+            cursor.execute(
+                """
+                SELECT merchant, amount, transaction_date
+                FROM transactions
+                WHERE environment = ?
+                  AND category = ?
+                  AND substr(transaction_date, 1, 7) = ?
+                ORDER BY transaction_date DESC
+                """,
+                (environment, category, month),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT merchant, amount, transaction_date
+                FROM transactions
+                WHERE environment = ?
+                  AND category = ?
+                ORDER BY transaction_date DESC
+                """,
+                (environment, category),
+            )
+        return cursor.fetchall()
+    finally:
+        conn.close()
 
-    if month:
 
-        cursor.execute("""
-        SELECT merchant,
-               amount,
-               transaction_date
-        FROM transactions
-        WHERE category = ?
-          AND substr(transaction_date, 1, 7) = ?
-        ORDER BY transaction_date DESC
-        """, (category, month))
-
-    else:
-
-        cursor.execute("""
-        SELECT merchant,
-               amount,
-               transaction_date
-        FROM transactions
-        WHERE category = ?
-        ORDER BY transaction_date DESC
-        """, (category,))
-
-    results = cursor.fetchall()
-
-    conn.close()
-
-    return results
-
-def get_available_months():
-
+def get_available_months(environment="sandbox"):
     conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-    SELECT DISTINCT
-        substr(transaction_date, 1, 7)
-    FROM transactions
-    ORDER BY 1 DESC
-    """)
-
-    results = cursor.fetchall()
-
-    conn.close()
-
-    return [row[0] for row in results]
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT DISTINCT substr(transaction_date, 1, 7)
+            FROM transactions
+            WHERE environment = ?
+            ORDER BY 1 DESC
+            """,
+            (environment,),
+        )
+        return [row[0] for row in cursor.fetchall()]
+    finally:
+        conn.close()

@@ -159,10 +159,7 @@ class PlaidItemStoreTests(unittest.TestCase):
             [
                 (
                     "plaid_items",
-                    [
-                        ("user_id", USER_ID),
-                        ("environment", "sandbox"),
-                    ],
+                    [("user_id", USER_ID)],
                 ),
                 (
                     "plaid_item_secrets",
@@ -248,7 +245,7 @@ class PlaidItemStoreTests(unittest.TestCase):
             with self.assertRaises(PlaidItemTokenUnavailableError):
                 get_plaid_item(USER_ID, ITEM_ID)
 
-    def test_list_items_returns_only_current_user_environment(self):
+    def test_list_items_returns_all_environments_for_current_user(self):
         client = FakeSupabaseClient(
             {
                 "plaid_items": [
@@ -280,7 +277,13 @@ class PlaidItemStoreTests(unittest.TestCase):
         ):
             items = list_plaid_items(USER_ID)
 
-        self.assertEqual([item["id"] for item in items], [ITEM_ID])
+        self.assertEqual(
+            [item["id"] for item in items],
+            [
+                ITEM_ID,
+                "00000000-0000-0000-0000-000000000004",
+            ],
+        )
 
 
 if __name__ == "__main__":

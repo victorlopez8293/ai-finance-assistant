@@ -9,6 +9,9 @@ from plaid.model.country_code import CountryCode
 from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
 from plaid.model.accounts_get_request import AccountsGetRequest
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
+from plaid.model.item_get_request import ItemGetRequest
+from plaid.model.item_remove_request import ItemRemoveRequest
+from plaid.model.institutions_get_by_id_request import InstitutionsGetByIdRequest
 
 from app.settings import (
     PLAID_DEVELOPMENT_CLIENT_ID,
@@ -82,6 +85,18 @@ def create_link_token(client_user_id, environment="sandbox"):
     return response.to_dict()
 
 
+def create_update_link_token(client_user_id, access_token, environment="sandbox"):
+    request = LinkTokenCreateRequest(
+        user={"client_user_id": client_user_id},
+        client_name="AI Finance Assistant",
+        access_token=access_token,
+        country_codes=[CountryCode("US")],
+        language="en",
+    )
+    response = get_plaid_client(environment).link_token_create(request)
+    return response.to_dict()
+
+
 def exchange_public_token(public_token, environment="sandbox"):
 
     request = ItemPublicTokenExchangeRequest(
@@ -101,6 +116,35 @@ def get_accounts(access_token, environment="sandbox"):
     response = get_plaid_client(environment).accounts_get(request)
 
     return response.to_dict()
+
+
+def get_item_metadata(access_token, environment="sandbox"):
+    client = get_plaid_client(environment)
+    item_response = client.item_get(
+        ItemGetRequest(access_token=access_token)
+    ).to_dict()
+    institution_id = (item_response.get("item") or {}).get("institution_id")
+    if not institution_id:
+        return {"institution_id": None, "institution_name": None}
+
+    institution_response = client.institutions_get_by_id(
+        InstitutionsGetByIdRequest(
+            institution_id=institution_id,
+            country_codes=[CountryCode("US")],
+        )
+    ).to_dict()
+    institution = institution_response.get("institution") or {}
+    return {
+        "institution_id": institution_id,
+        "institution_name": institution.get("name"),
+    }
+
+
+def remove_item(access_token, environment="sandbox"):
+    request = ItemRemoveRequest(access_token=access_token)
+    response = get_plaid_client(environment).item_remove(request)
+    return response.to_dict()
+
 
 def get_transactions(access_token, environment="sandbox"):
 

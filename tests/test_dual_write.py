@@ -12,6 +12,7 @@ from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseWriteError,
     check_supabase_connection,
+    upsert_supabase_account,
     upsert_supabase_transaction,
 )
 
@@ -131,6 +132,9 @@ class DualWriteTests(unittest.TestCase):
                 main,
                 "upsert_supabase_transaction",
                 side_effect=lambda *args: events.append(("supabase", args)),
+            ), patch.object(
+                main,
+                "update_plaid_item_sync_time",
             ):
                 result = main.simple_transactions(item_id=ITEM_ID, user=USER)
 
@@ -199,14 +203,26 @@ class DualWriteTests(unittest.TestCase):
         with patch.object(main, "create_link_token") as create_token, patch.object(
             main,
             "list_plaid_items",
-        ) as list_items:
+        ) as list_items, patch.object(
+            main,
+            "remove_item",
+        ) as remove_item, patch.object(
+            main,
+            "simple_transactions",
+        ) as import_transactions:
             link_response = client.get("/create-link-token")
             items_response = client.get("/plaid-items")
+            sync_response = client.post(f"/plaid-items/{ITEM_ID}/sync")
+            disconnect_response = client.delete(f"/plaid-items/{ITEM_ID}")
 
         self.assertEqual(link_response.status_code, 401)
         self.assertEqual(items_response.status_code, 401)
+        self.assertEqual(sync_response.status_code, 401)
+        self.assertEqual(disconnect_response.status_code, 401)
         create_token.assert_not_called()
         list_items.assert_not_called()
+        remove_item.assert_not_called()
+        import_transactions.assert_not_called()
 
     def test_plaid_item_list_excludes_token_and_plaid_item_secrets(self):
         client = TestClient(main.app)
@@ -224,6 +240,7 @@ class DualWriteTests(unittest.TestCase):
                         "institution_name": "Sandbox Bank",
                         "status": "active",
                         "environment": "sandbox",
+                        "account_count": 1,
                         "last_successful_sync_at": None,
                         "created_at": "2026-12-14T20:00:00+00:00",
                     }
@@ -235,6 +252,7 @@ class DualWriteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["item_id"], ITEM_ID)
+        self.assertEqual(response.json()[0]["account_count"], 1)
         self.assertNotIn("access_token", response.text)
         self.assertNotIn("must-not-be-returned", response.text)
         self.assertNotIn("plaid_item_id", response.json()[0])
@@ -250,6 +268,21 @@ class DualWriteTests(unittest.TestCase):
                     "access_token": "sandbox-access-token",
                     "item_id": "plaid-sandbox-item",
                 },
+            ), patch.object(
+                main,
+                "get_item_metadata",
+                return_value={
+                    "institution_id": "ins_test",
+                    "institution_name": "Sandbox Bank",
+                },
+            ), patch.object(
+                main,
+                "get_accounts",
+                return_value={"accounts": []},
+            ), patch.object(
+                main,
+                "get_supabase_active_accounts",
+                return_value=[],
             ), patch.object(
                 main,
                 "store_plaid_item",
@@ -276,7 +309,146 @@ class DualWriteTests(unittest.TestCase):
             "plaid-sandbox-item",
             "sandbox-access-token",
             "sandbox",
+            "ins_test",
+            "Sandbox Bank",
         )
+
+    def test_duplicate_account_connection_is_revoked_and_not_stored(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        existing_item_id = "00000000-0000-0000-0000-000000000004"
+        plaid_item_id = "new-plaid-item-id"
+        accounts = {
+            "accounts": [
+                {
+                    "account_id": "new-account",
+                    "name": "Regions LifeGreen Checking",
+                    "official_name": "Regions LifeGreen Checking",
+                    "mask": "5450",
+                    "type": "depository",
+                    "subtype": "checking",
+                }
+            ]
+        }
+        existing = [
+            {
+                "item_id": existing_item_id,
+                "persistent_account_id": None,
+                "name": "Regions LifeGreen Checking",
+                "official_name": "Regions LifeGreen Checking",
+                "mask": "5450",
+                "type": "depository",
+                "subtype": "checking",
+                "plaid_items": {
+                    "plaid_item_id": "existing-plaid-item-id",
+                    "institution_id": "ins_regions",
+                    "institution_name": "Regions Bank",
+                },
+            }
+        ]
+        try:
+            with patch.object(
+                main,
+                "exchange_public_token",
+                return_value={
+                    "access_token": "temporary-access-token",
+                    "item_id": plaid_item_id,
+                },
+            ), patch.object(
+                main,
+                "get_item_metadata",
+                return_value={
+                    "institution_id": "ins_regions",
+                    "institution_name": "Regions Bank",
+                },
+            ), patch.object(
+                main,
+                "get_accounts",
+                return_value=accounts,
+            ), patch.object(
+                main,
+                "get_supabase_active_accounts",
+                return_value=existing,
+            ) as find_existing, patch.object(
+                main,
+                "remove_item",
+            ) as revoke, patch.object(
+                main,
+                "store_plaid_item",
+            ) as store_item:
+                response = client.post(
+                    "/exchange-public-token",
+                    json={"public_token": "temporary-public-token"},
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json(),
+            {
+                "detail": (
+                    "Regions Bank is already connected. Sync or reconnect "
+                    "the existing institution instead."
+                ),
+                "existing_item_id": existing_item_id,
+            },
+        )
+        find_existing.assert_called_once_with(
+            USER_ID,
+            "sandbox",
+        )
+        revoke.assert_called_once_with("temporary-access-token", "sandbox")
+        store_item.assert_not_called()
+
+    def test_disconnect_uses_owned_item_environment_and_preserves_history(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        item = {
+            "id": ITEM_ID,
+            "access_token": "production-access-token",
+            "environment": "production",
+            "status": "active",
+        }
+        try:
+            with patch.object(
+                main,
+                "get_plaid_item",
+                return_value=item,
+            ), patch.object(
+                main,
+                "remove_item",
+            ) as revoke, patch.object(
+                main,
+                "finalize_plaid_item_disconnect",
+            ) as finalize:
+                response = client.delete(f"/plaid-items/{ITEM_ID}")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(
+            response.json(),
+            {"item_id": ITEM_ID, "status": "disconnected"},
+        )
+        revoke.assert_called_once_with("production-access-token", "production")
+        finalize.assert_called_once_with(USER_ID, ITEM_ID)
+
+    def test_authenticated_sync_route_returns_import_count(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        try:
+            with patch.object(
+                main,
+                "simple_transactions",
+                return_value=[{"merchant": "Shop", "amount": 5, "date": "2026-12-01"}],
+            ) as importer:
+                response = client.post(f"/plaid-items/{ITEM_ID}/sync")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["imported_count"], 1)
+        importer.assert_called_once_with(item_id=ITEM_ID, user=USER)
 
     def test_supabase_transaction_uses_item_plaid_id_conflict_key(self):
         query = SupabaseQuery()
@@ -319,6 +491,42 @@ class DualWriteTests(unittest.TestCase):
                 "pending": False,
             },
         )
+
+    def test_supabase_account_persists_environment_and_stable_account_id(self):
+        query = SupabaseQuery()
+        client = SupabaseClient(query)
+        account = {
+            "account_id": "plaid-account-id",
+            "name": "Checking",
+            "official_name": "Checking account",
+            "mask": "1234",
+            "type": "depository",
+            "subtype": "checking",
+            "persistent_account_id": "stable-account-id",
+            "balances": {"iso_currency_code": "USD"},
+        }
+
+        with patch(
+            "app.supabase_client.get_supabase_client",
+            return_value=client,
+        ):
+            account_id = upsert_supabase_account(
+                USER_ID,
+                ITEM_ID,
+                account,
+                "production",
+            )
+
+        self.assertEqual(account_id, "supabase-transaction-id")
+        self.assertEqual(
+            query.payload["environment"],
+            "production",
+        )
+        self.assertEqual(
+            query.payload["persistent_account_id"],
+            "stable-account-id",
+        )
+        self.assertEqual(query.conflict, "item_id,plaid_account_id")
 
     def test_connection_check_accepts_empty_profile_result(self):
         query = SupabaseQuery(response_data=[])

@@ -109,7 +109,12 @@ def _get_row_id(response, operation):
     return row["id"]
 
 
-def upsert_supabase_account(user_id, item_id, account):
+def upsert_supabase_account(
+    user_id,
+    item_id,
+    account,
+    environment="sandbox",
+):
     plaid_account_id = account.get("account_id")
     name = account.get("name")
     account_type = account.get("type")
@@ -126,10 +131,12 @@ def upsert_supabase_account(user_id, item_id, account):
             {
                 "user_id": user_id,
                 "item_id": item_id,
+                "environment": environment,
                 "plaid_account_id": plaid_account_id,
                 "name": name,
                 "official_name": account.get("official_name"),
                 "mask": account.get("mask"),
+                "persistent_account_id": account.get("persistent_account_id"),
                 "type": account_type,
                 "subtype": account.get("subtype"),
                 "currency_code": (
@@ -144,6 +151,29 @@ def upsert_supabase_account(user_id, item_id, account):
         "account upsert",
     )
     return _get_row_id(response, "account upsert")
+
+
+def get_supabase_active_accounts(user_id, environment):
+    try:
+        response = (
+            get_supabase_client()
+            .table("accounts")
+            .select(
+                "id,item_id,persistent_account_id,name,official_name,mask,"
+                "type,subtype,plaid_items!accounts_item_owner_fk!inner("
+                "plaid_item_id,institution_id,institution_name,environment,status)"
+            )
+            .eq("user_id", user_id)
+            .eq("environment", environment)
+            .eq("is_active", True)
+            .eq("plaid_items.status", "active")
+            .execute()
+        )
+    except (APIError, HttpxError, TimeoutError) as error:
+        raise SupabaseReadError(
+            "Supabase active accounts read failed."
+        ) from error
+    return response.data or []
 
 
 def upsert_supabase_transaction(
@@ -206,6 +236,7 @@ def get_supabase_recent_transactions(user_id, access_token):
             )
             .eq("user_id", user_id)
             .eq("plaid_items.environment", DASHBOARD_PLAID_ENV)
+            .eq("excluded_from_dashboard", False)
             .order("transaction_date", desc=True)
             .limit(10)
             .execute()

@@ -22,6 +22,7 @@ def _create_transactions_table(cursor, table_name="transactions"):
             transaction_date TEXT,
             category TEXT,
             custom_category TEXT,
+            excluded_from_dashboard INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (environment, item_id, id)
         )
         """
@@ -70,6 +71,11 @@ def _migrate_transactions_table(cursor):
         if "custom_category" in column_names
         else "NULL"
     )
+    excluded_expression = (
+        "excluded_from_dashboard"
+        if "excluded_from_dashboard" in column_names
+        else "0"
+    )
     _create_transactions_table(cursor, "transactions_environment_migration")
     cursor.execute(
         f"""
@@ -81,7 +87,8 @@ def _migrate_transactions_table(cursor):
             amount,
             transaction_date,
             category,
-            custom_category
+            custom_category,
+            excluded_from_dashboard
         )
         SELECT
             id,
@@ -91,7 +98,8 @@ def _migrate_transactions_table(cursor):
             amount,
             transaction_date,
             category,
-            {custom_category_expression}
+            {custom_category_expression},
+            {excluded_expression}
         FROM transactions
         """
     )
@@ -113,6 +121,11 @@ def create_tables():
         if "custom_category" not in transaction_columns:
             cursor.execute(
                 "ALTER TABLE transactions ADD COLUMN custom_category TEXT"
+            )
+        if "excluded_from_dashboard" not in transaction_columns:
+            cursor.execute(
+                "ALTER TABLE transactions ADD COLUMN "
+                "excluded_from_dashboard INTEGER NOT NULL DEFAULT 0"
             )
         cursor.execute(
             """
@@ -196,6 +209,7 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
                 SELECT amount, category, custom_category
                 FROM transactions
                 WHERE environment = ?
+                  AND excluded_from_dashboard = 0
                   AND substr(transaction_date, 1, 7) = ?
                 ORDER BY transaction_date, id
                 """,
@@ -207,6 +221,7 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
                 SELECT amount, category, custom_category
                 FROM transactions
                 WHERE environment = ?
+                  AND excluded_from_dashboard = 0
                 ORDER BY transaction_date, id
                 """,
                 (environment,),
@@ -232,6 +247,7 @@ def get_recent_transactions(environment="sandbox"):
                 custom_category
             FROM transactions
             WHERE environment = ?
+              AND excluded_from_dashboard = 0
             ORDER BY transaction_date DESC
             LIMIT 10
             """,
@@ -256,6 +272,7 @@ def get_transactions_by_category(
                 SELECT merchant, amount, transaction_date
                 FROM transactions
                 WHERE environment = ?
+                  AND excluded_from_dashboard = 0
                   AND COALESCE(NULLIF(custom_category, ''), category) = ?
                   AND substr(transaction_date, 1, 7) = ?
                 ORDER BY transaction_date DESC
@@ -268,6 +285,7 @@ def get_transactions_by_category(
                 SELECT merchant, amount, transaction_date
                 FROM transactions
                 WHERE environment = ?
+                  AND excluded_from_dashboard = 0
                   AND COALESCE(NULLIF(custom_category, ''), category) = ?
                 ORDER BY transaction_date DESC
                 """,
@@ -348,6 +366,7 @@ def get_available_months(environment="sandbox"):
             SELECT DISTINCT substr(transaction_date, 1, 7)
             FROM transactions
             WHERE environment = ?
+              AND excluded_from_dashboard = 0
             ORDER BY 1 DESC
             """,
             (environment,),

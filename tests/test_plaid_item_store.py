@@ -97,12 +97,15 @@ class PlaidItemStoreTests(unittest.TestCase):
         self.assertEqual(item_id, ITEM_ID)
         self.assertEqual(
             client.rpc_call[0],
-            "store_plaid_item_with_secret",
+            "store_plaid_item_with_secret_v2",
         )
         params = client.rpc_call[1]
         self.assertEqual(params["p_user_id"], USER_ID)
         self.assertEqual(params["p_plaid_item_id"], "plaid-sandbox-item")
         self.assertEqual(params["p_environment"], "sandbox")
+        self.assertIsNone(params["p_institution_id"])
+        self.assertIsNone(params["p_institution_name"])
+        self.assertEqual(params["p_status"], "active")
         self.assertEqual(params["p_key_version"], 1)
         ciphertext = params["p_access_token_ciphertext"]
         self.assertNotEqual(ciphertext, ACCESS_TOKEN)
@@ -160,6 +163,14 @@ class PlaidItemStoreTests(unittest.TestCase):
                 (
                     "plaid_items",
                     [("user_id", USER_ID)],
+                ),
+                (
+                    "accounts",
+                    [
+                        ("user_id", USER_ID),
+                        ("item_id", ITEM_ID),
+                        ("is_active", True),
+                    ],
                 ),
                 (
                     "plaid_item_secrets",
@@ -221,7 +232,7 @@ class PlaidItemStoreTests(unittest.TestCase):
             with self.assertRaises(PlaidItemSelectionRequiredError):
                 get_plaid_item(USER_ID)
 
-        self.assertEqual(len(client.queries), 1)
+        self.assertEqual(len(client.queries), 3)
 
     def test_item_without_persisted_secret_requires_reconnection(self):
         client = FakeSupabaseClient(

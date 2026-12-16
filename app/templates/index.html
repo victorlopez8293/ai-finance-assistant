@@ -242,6 +242,7 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
+            flex-wrap: wrap;
             gap: 16px;
             padding: 13px 15px;
             border: 1px solid #e8ece8;
@@ -257,6 +258,34 @@
             margin-top: 4px;
             color: #87928b;
             font-size: .85rem;
+        }
+
+        .plaid-item-actions {
+            display: flex;
+            flex: 0 0 auto;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .plaid-item-action {
+            min-height: 42px;
+            padding: 8px 12px;
+            border: 1px solid #d5ded8;
+            border-radius: 9px;
+            background: #fff;
+            color: #315c4b;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .plaid-item-action.danger {
+            color: #9c3934;
+        }
+
+        .plaid-item-action:disabled {
+            opacity: .6;
+            cursor: wait;
         }
 
         .category-list {
@@ -816,7 +845,11 @@
             const response = await fetch(url, { ...options, headers });
             const result = await response.json();
             if (!response.ok) {
-                throw new Error(result.detail || `Request failed (${response.status})`);
+                const error = new Error(
+                    result.detail || `Request failed (${response.status})`
+                );
+                error.existingItemId = result.existing_item_id || null;
+                throw error;
             }
             return result;
         }
@@ -852,9 +885,57 @@
 
                 const metadata = document.createElement('p');
                 metadata.className = 'plaid-item-meta';
-                metadata.textContent = `${item.status} · ${item.environment}`;
+                const lastSync = item.last_successful_sync_at
+                    ? new Date(item.last_successful_sync_at).toLocaleString()
+                    : 'Never';
+                metadata.textContent = (
+                    `${item.status} · ${item.environment} · `
+                    + `${item.account_count} account${item.account_count === 1 ? '' : 's'} · `
+                    + `Last successful sync: ${lastSync}`
+                );
                 details.append(name, metadata);
-                row.append(details);
+
+                const actions = document.createElement('div');
+                actions.className = 'plaid-item-actions';
+                if (item.status === 'active') {
+                    const syncButton = document.createElement('button');
+                    syncButton.type = 'button';
+                    syncButton.className = 'plaid-item-action';
+                    syncButton.textContent = 'Sync';
+                    syncButton.setAttribute(
+                        'aria-label',
+                        `Sync transactions for ${name.textContent}`
+                    );
+                    syncButton.addEventListener('click', () => {
+                        syncInstitution(item, syncButton);
+                    });
+                    actions.append(syncButton);
+                }
+                if (item.status === 'reauth_required') {
+                    const reconnectButton = document.createElement('button');
+                    reconnectButton.type = 'button';
+                    reconnectButton.className = 'plaid-item-action';
+                    reconnectButton.textContent = 'Reconnect';
+                    reconnectButton.addEventListener('click', () => {
+                        reconnectInstitution(item, reconnectButton);
+                    });
+                    actions.append(reconnectButton);
+                }
+                if (
+                    item.status === 'active'
+                    || item.status === 'reauth_required'
+                    || item.status === 'duplicate_cleanup_required'
+                ) {
+                    const disconnectButton = document.createElement('button');
+                    disconnectButton.type = 'button';
+                    disconnectButton.className = 'plaid-item-action danger';
+                    disconnectButton.textContent = 'Disconnect';
+                    disconnectButton.addEventListener('click', () => {
+                        disconnectInstitution(item, disconnectButton);
+                    });
+                    actions.append(disconnectButton);
+                }
+                row.append(details, actions);
                 plaidItemsContainer.append(row);
             });
         }
@@ -873,6 +954,130 @@
                 message.textContent = error.message;
                 plaidItemsContainer.replaceChildren(message);
                 return false;
+            }
+        }
+
+        async function refreshInstitutionData() {
+            const itemListLoaded = await loadPlaidItems();
+            await loadMonths();
+            await Promise.all([
+                loadDashboard(),
+                loadRecentTransactions()
+            ]);
+            return itemListLoaded;
+        }
+
+        async function syncInstitution(item, button) {
+            button.disabled = true;
+            setDashboardMessage(`Syncing ${item.institution_name || 'institution'}...`);
+            try {
+                const result = await fetchJson(
+                    `/plaid-items/${encodeURIComponent(item.item_id)}/sync`,
+                    { method: 'POST' }
+                );
+                if (!result || !Number.isInteger(result.imported_count)) {
+                    throw new Error('The transaction sync response was invalid.');
+                }
+                const refreshed = await refreshInstitutionData();
+                setDashboardMessage(
+                    `${item.institution_name || 'Institution'} synced. `
+                    + `${result.imported_count} new transaction${result.imported_count === 1 ? '' : 's'} imported.`
+                    + (refreshed ? '' : ' The institution list could not be refreshed.'),
+                    !refreshed
+                );
+            } catch (error) {
+                setDashboardMessage(error.message, true);
+                await loadPlaidItems();
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function disconnectInstitution(item, button) {
+            const name = item.institution_name || 'this institution';
+            const confirmed = window.confirm(
+                `Disconnect ${name}? Plaid access will be revoked. `
+                + 'Existing accounts and transaction history will be retained.'
+            );
+            if (!confirmed) {
+                return;
+            }
+
+            button.disabled = true;
+            setDashboardMessage(`Disconnecting ${name}...`);
+            try {
+                await fetchJson(
+                    `/plaid-items/${encodeURIComponent(item.item_id)}`,
+                    { method: 'DELETE' }
+                );
+                await refreshInstitutionData();
+                setDashboardMessage(
+                    `${name} disconnected. Historical transactions were retained.`
+                );
+            } catch (error) {
+                setDashboardMessage(error.message, true);
+                await loadPlaidItems();
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function reconnectInstitution(item, button) {
+            button.disabled = true;
+            setDashboardMessage(`Reconnecting ${item.institution_name || 'institution'}...`);
+            try {
+                if (!window.Plaid || typeof window.Plaid.create !== 'function') {
+                    throw new Error('Plaid Link could not be loaded. Please try again.');
+                }
+                const response = await fetchJson(
+                    `/plaid-items/${encodeURIComponent(item.item_id)}/reconnect-link-token`,
+                    { method: 'POST' }
+                );
+                if (!response.link_token) {
+                    throw new Error('The server did not return a Plaid Link token.');
+                }
+                let completionStarted = false;
+                const handler = window.Plaid.create({
+                    token: response.link_token,
+                    onSuccess: async () => {
+                        if (completionStarted) {
+                            return;
+                        }
+                        completionStarted = true;
+                        try {
+                            const sync = await fetchJson(
+                                `/plaid-items/${encodeURIComponent(item.item_id)}/reconnect-complete`,
+                                { method: 'POST' }
+                            );
+                            await refreshInstitutionData();
+                            setDashboardMessage(
+                                `Reconnected ${item.institution_name || 'institution'}. `
+                                + `${sync.imported_count} new transaction${sync.imported_count === 1 ? '' : 's'} imported.`
+                            );
+                        } catch (error) {
+                            setDashboardMessage(error.message, true);
+                            await loadPlaidItems();
+                        } finally {
+                            button.disabled = false;
+                        }
+                    },
+                    onExit: error => {
+                        if (completionStarted) {
+                            return;
+                        }
+                        setDashboardMessage(
+                            error
+                                ? error.display_message || error.error_message || 'Reconnection failed.'
+                                : 'Reconnection cancelled.',
+                            Boolean(error)
+                        );
+                        button.disabled = false;
+                    }
+                });
+                handler.open();
+            } catch (error) {
+                setDashboardMessage(error.message, true);
+                button.disabled = false;
             }
         }
 
@@ -904,24 +1109,71 @@
                         exchangeStarted = true;
                         setDashboardMessage('Finishing bank connection...');
 
+                        let bankConnected = false;
+                        let transactionsImported = false;
                         try {
-                            await fetchJson('/exchange-public-token', {
+                            const connection = await fetchJson('/exchange-public-token', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ public_token: publicToken })
                             });
+                            bankConnected = true;
+                            if (
+                                !connection
+                                || typeof connection.item_id !== 'string'
+                                || !connection.item_id
+                            ) {
+                                throw new Error('The server did not return the connected item ID.');
+                            }
 
-                            if (await loadPlaidItems()) {
-                                setDashboardMessage('Bank connected successfully.');
-                            } else {
+                            const itemQuery = new URLSearchParams({
+                                item_id: connection.item_id
+                            });
+                            const importedTransactions = await fetchJson(
+                                `/simple-transactions?${itemQuery}`
+                            );
+                            if (!Array.isArray(importedTransactions)) {
+                                throw new Error('The transaction import response was invalid.');
+                            }
+                            transactionsImported = true;
+
+                            const itemListLoaded = await loadPlaidItems();
+                            await loadMonths();
+                            await Promise.all([
+                                loadDashboard(),
+                                loadRecentTransactions()
+                            ]);
+
+                            if (!itemListLoaded) {
+                                const importSummary = importedTransactions.length === 0
+                                    ? 'Bank connected. No new transactions were available to import yet'
+                                    : `Bank connected and ${importedTransactions.length} new transaction${importedTransactions.length === 1 ? '' : 's'} imported`;
                                 setDashboardMessage(
-                                    'Bank connected, but the linked institution list could not be refreshed.',
+                                    `${importSummary}, but the institution list could not be refreshed.`,
                                     true
+                                );
+                            } else if (importedTransactions.length === 0) {
+                                setDashboardMessage(
+                                    'Bank connected. No new transactions were available to import yet.'
+                                );
+                            } else {
+                                const count = importedTransactions.length;
+                                setDashboardMessage(
+                                    `Bank connected and ${count} new transaction${count === 1 ? '' : 's'} imported.`
                                 );
                             }
                         } catch (error) {
                             await loadPlaidItems();
-                            setDashboardMessage(error.message, true);
+                            setDashboardMessage(
+                                bankConnected
+                                    ? transactionsImported
+                                        ? `Bank connected, but the dashboard could not be refreshed: ${error.message}`
+                                        : `Bank connected, but transaction import failed: ${error.message}`
+                                    : error.existingItemId
+                                        ? `${error.message} Use that institution's Sync or Reconnect action below.`
+                                        : error.message,
+                                true
+                            );
                         } finally {
                             connectBankButton.disabled = false;
                         }

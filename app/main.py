@@ -1,7 +1,12 @@
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from datetime import datetime, timezone
+import json
+import re
 from pathlib import Path
 from typing import Optional
+
+from plaid.exceptions import ApiException
 
 from app.database import (
     create_tables,
@@ -31,6 +36,11 @@ from app.plaid_item_store import (
     get_plaid_item,
     list_plaid_items,
     store_plaid_item,
+    finalize_plaid_item_disconnect,
+    mark_plaid_item_reauth_required,
+    mark_plaid_item_reconnected,
+    update_plaid_item_metadata,
+    update_plaid_item_sync_time,
 )
 from app.plaid_service import get_plaid_status
 from app.settings import (
@@ -43,8 +53,10 @@ from app.settings import (
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseNotConfiguredError,
+    SupabaseReadError,
     SupabaseWriteError,
     check_supabase_connection,
+    get_supabase_active_accounts,
     upsert_supabase_account,
     upsert_supabase_transaction,
     reset_supabase_transaction_category,
@@ -56,7 +68,10 @@ from app.plaid_client import (
     create_link_token,
     exchange_public_token,
     get_accounts,
-    get_transactions
+    get_item_metadata,
+    get_transactions,
+    create_update_link_token,
+    remove_item,
 )
 
 app = FastAPI()
@@ -94,8 +109,15 @@ def _call_plaid(operation, *args):
         ) from error
 
 
-def _ensure_supabase_item_accounts(user_id, item_id, access_token, environment):
-    accounts_data = _call_plaid(get_accounts, access_token, environment)
+def _ensure_supabase_item_accounts(
+    user_id,
+    item_id,
+    access_token,
+    environment,
+    accounts_data=None,
+):
+    if accounts_data is None:
+        accounts_data = _call_plaid(get_accounts, access_token, environment)
 
     account_ids = {}
     for account in accounts_data["accounts"]:
@@ -103,14 +125,19 @@ def _ensure_supabase_item_accounts(user_id, item_id, access_token, environment):
             user_id,
             item_id,
             account,
+            environment,
         )
 
     return user_id, item_id, account_ids
 
 
-def _get_user_plaid_item(user_id, item_id=None):
+def _get_user_plaid_item(
+    user_id,
+    item_id=None,
+    allowed_statuses=("active",),
+):
     try:
-        return get_plaid_item(user_id, item_id)
+        return get_plaid_item(user_id, item_id, allowed_statuses)
     except PlaidItemSelectionRequiredError as error:
         raise HTTPException(
             status_code=409,
@@ -136,6 +163,190 @@ def _get_user_plaid_item(user_id, item_id=None):
             status_code=503,
             detail="The Plaid item could not be loaded.",
         ) from error
+
+
+def _normalized_account_name(account):
+    name = account.get("official_name") or account.get("name")
+    if not isinstance(name, str):
+        return ""
+    return re.sub(r"\s+", " ", name.strip().casefold())
+
+
+def _normalized_name(name):
+    if not isinstance(name, str):
+        return ""
+    return re.sub(r"\s+", " ", name.strip().casefold())
+
+
+def _find_duplicate_account(
+    user_id,
+    environment,
+    institution_id,
+    institution_name,
+    plaid_item_id,
+    accounts,
+):
+    existing_accounts = get_supabase_active_accounts(user_id, environment)
+    for candidate in accounts:
+        persistent_id = candidate.get("persistent_account_id")
+        candidate_name = _normalized_account_name(candidate)
+        candidate_mask = candidate.get("mask")
+        for existing in existing_accounts:
+            existing_item = existing.get("plaid_items") or {}
+            if existing_item.get("plaid_item_id") == plaid_item_id:
+                continue
+            existing_institution_id = existing_item.get("institution_id")
+
+            if (
+                persistent_id
+                and existing.get("persistent_account_id") == persistent_id
+            ):
+                return existing
+
+            known_ids_conflict = (
+                institution_id
+                and existing_institution_id
+                and institution_id != existing_institution_id
+            )
+            institution_matches = (
+                institution_id
+                and institution_id == existing_institution_id
+            ) or (
+                _normalized_name(institution_name)
+                and _normalized_name(institution_name)
+                == _normalized_name(existing_item.get("institution_name"))
+            )
+            if known_ids_conflict or not institution_matches:
+                continue
+
+            if (
+                candidate_mask
+                and candidate_mask == existing.get("mask")
+                and candidate_name
+                and candidate_name == _normalized_account_name(existing)
+                and candidate.get("type") == existing.get("type")
+                and candidate.get("subtype") == existing.get("subtype")
+            ):
+                return existing
+    return None
+
+
+def _duplicate_response(institution_name, existing_item_id):
+    bank_name = institution_name or "This institution"
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": (
+                f"{bank_name} is already connected. Sync or reconnect "
+                "the existing institution instead."
+            ),
+            "existing_item_id": existing_item_id,
+        },
+    )
+
+
+def _revoke_or_quarantine_plaid_item(
+    user_id,
+    plaid_item_id,
+    access_token,
+    environment,
+    metadata,
+):
+    try:
+        _call_plaid(remove_item, access_token, environment)
+    except ApiException:
+        try:
+            return store_plaid_item(
+                user_id,
+                plaid_item_id,
+                access_token,
+                environment,
+                metadata.get("institution_id"),
+                metadata.get("institution_name"),
+                "duplicate_cleanup_required",
+            )
+        except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Plaid could not revoke the unverified connection, and "
+                    "it could not be saved for cleanup."
+                ),
+            ) from error
+    return None
+
+
+def _abort_unverified_connection(
+    user_id,
+    plaid_item_id,
+    access_token,
+    environment,
+    detail,
+    error,
+):
+    pending_item_id = _revoke_or_quarantine_plaid_item(
+        user_id,
+        plaid_item_id,
+        access_token,
+        environment,
+        {},
+    )
+    if pending_item_id:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": (
+                    f"{detail} Plaid could not revoke the connection; "
+                    "disconnect the quarantined item before retrying."
+                ),
+                "item_id": pending_item_id,
+            },
+        )
+    raise HTTPException(status_code=502, detail=detail) from error
+
+
+def _cleanup_failed_connection(
+    user_id,
+    item_id,
+    plaid_item_id,
+    access_token,
+    environment,
+    metadata,
+):
+    try:
+        _call_plaid(remove_item, access_token, environment)
+    except ApiException:
+        try:
+            store_plaid_item(
+                user_id,
+                plaid_item_id,
+                access_token,
+                environment,
+                metadata.get("institution_id"),
+                metadata.get("institution_name"),
+                "duplicate_cleanup_required",
+            )
+        except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "The new connection could not be synchronized or revoked, "
+                    "and it could not be saved for cleanup."
+                ),
+            ) from error
+        return False
+
+    try:
+        finalize_plaid_item_disconnect(user_id, item_id)
+    except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Plaid revoked the new connection, but its local status could "
+                "not be updated."
+            ),
+        ) from error
+    return True
 
 
 def _read_dashboard_data(operation, *args):
@@ -240,11 +451,117 @@ async def exchange_token(
         )
 
     try:
+        metadata = _call_plaid(get_item_metadata, access_token, PLAID_ENV)
+    except ApiException as error:
+        return _abort_unverified_connection(
+            user.user_id,
+            plaid_item_id,
+            access_token,
+            PLAID_ENV,
+            "Plaid could not verify the connected institution details.",
+            error,
+        )
+    try:
+        accounts_data = _call_plaid(get_accounts, access_token, PLAID_ENV)
+    except ApiException as error:
+        pending_item_id = _revoke_or_quarantine_plaid_item(
+            user.user_id,
+            plaid_item_id,
+            access_token,
+            PLAID_ENV,
+            metadata,
+        )
+        if pending_item_id:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": (
+                        "Plaid could not retrieve accounts and could not "
+                        "revoke the connection. Disconnect the quarantined "
+                        "item before retrying."
+                    ),
+                    "item_id": pending_item_id,
+                },
+            )
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid could not retrieve accounts for the new connection.",
+        ) from error
+    try:
+        duplicate = _find_duplicate_account(
+            user.user_id,
+            PLAID_ENV,
+            metadata.get("institution_id"),
+            metadata.get("institution_name"),
+            plaid_item_id,
+            accounts_data["accounts"],
+        )
+    except (SupabaseNotConfiguredError, SupabaseReadError) as error:
+        pending_item_id = _revoke_or_quarantine_plaid_item(
+            user.user_id,
+            plaid_item_id,
+            access_token,
+            PLAID_ENV,
+            metadata,
+        )
+        if pending_item_id:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": (
+                        "The connection could not be checked for duplicates "
+                        "and Plaid could not revoke it. Disconnect the "
+                        "quarantined connection before retrying."
+                    ),
+                    "item_id": pending_item_id,
+                },
+            )
+        raise HTTPException(
+            status_code=503,
+            detail="Existing connected accounts could not be checked for duplicates.",
+        ) from error
+
+    if duplicate:
+        existing_item = duplicate.get("plaid_items") or {}
+        existing_item_id = duplicate.get("item_id")
+        pending_item_id = _revoke_or_quarantine_plaid_item(
+            user.user_id,
+            plaid_item_id,
+            access_token,
+            PLAID_ENV,
+            metadata,
+        )
+        if pending_item_id:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": (
+                        "A duplicate connection was detected, but Plaid could "
+                        "not revoke it. Disconnect the quarantined connection "
+                        "before retrying."
+                    ),
+                    "item_id": pending_item_id,
+                    "existing_item_id": existing_item_id,
+                    "institution_name": (
+                        metadata.get("institution_name")
+                        or existing_item.get("institution_name")
+                    ),
+                },
+            )
+        return _duplicate_response(
+            metadata.get("institution_name")
+            or existing_item.get("institution_name"),
+            existing_item_id,
+        )
+
+    try:
         item_id = store_plaid_item(
             user.user_id,
             plaid_item_id,
             access_token,
             PLAID_ENV,
+            metadata.get("institution_id"),
+            metadata.get("institution_name"),
         )
     except (PlaidItemStoreNotConfiguredError, SupabaseNotConfiguredError) as error:
         raise HTTPException(
@@ -263,11 +580,27 @@ async def exchange_token(
             item_id,
             access_token,
             PLAID_ENV,
+            accounts_data,
         )
     except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+        revoked = _cleanup_failed_connection(
+            user.user_id,
+            item_id,
+            plaid_item_id,
+            access_token,
+            PLAID_ENV,
+            metadata,
+        )
         raise HTTPException(
             status_code=503,
-            detail="The Plaid item was stored, but its accounts could not be synchronized.",
+            detail=(
+                "The Plaid item accounts could not be synchronized. "
+                + (
+                    "The item was revoked."
+                    if revoked
+                    else "The item is quarantined; disconnect it before retrying."
+                )
+            ),
         ) from error
 
     return {
@@ -280,6 +613,40 @@ async def exchange_token(
 def plaid_items(user: AuthenticatedUser = Depends(get_current_user)):
     try:
         items = list_plaid_items(user.user_id)
+        for item in items:
+            if (
+                item.get("status") == "active"
+                and (
+                    not item.get("institution_id")
+                    or not item.get("institution_name")
+                )
+            ):
+                stored_item = _get_user_plaid_item(
+                    user.user_id,
+                    item["id"],
+                )
+                try:
+                    metadata = _call_plaid(
+                        get_item_metadata,
+                        stored_item["access_token"],
+                        stored_item["environment"],
+                    )
+                except ApiException as error:
+                    raise HTTPException(
+                        status_code=502,
+                        detail="Plaid could not retrieve institution details.",
+                    ) from error
+                if (
+                    metadata.get("institution_id")
+                    or metadata.get("institution_name")
+                ):
+                    update_plaid_item_metadata(
+                        user.user_id,
+                        item["id"],
+                        metadata.get("institution_id"),
+                        metadata.get("institution_name"),
+                    )
+                    item.update(metadata)
     except (PlaidItemStoreNotConfiguredError, SupabaseNotConfiguredError) as error:
         raise HTTPException(
             status_code=503,
@@ -298,6 +665,7 @@ def plaid_items(user: AuthenticatedUser = Depends(get_current_user)):
             "institution_name": item.get("institution_name"),
             "status": item["status"],
             "environment": item["environment"],
+            "account_count": item.get("account_count", 0),
             "last_successful_sync_at": item.get("last_successful_sync_at"),
             "created_at": item["created_at"],
         }
@@ -338,11 +706,33 @@ def simple_transactions(
 ):
     item = _get_user_plaid_item(user.user_id, item_id)
 
-    data = _call_plaid(
-        get_transactions,
-        item["access_token"],
-        item["environment"],
-    )
+    try:
+        data = _call_plaid(
+            get_transactions,
+            item["access_token"],
+            item["environment"],
+        )
+    except ApiException as error:
+        try:
+            plaid_error = json.loads(error.body or b"{}")
+        except (json.JSONDecodeError, TypeError):
+            plaid_error = {}
+        if plaid_error.get("error_code") == "ITEM_LOGIN_REQUIRED":
+            try:
+                mark_plaid_item_reauth_required(user.user_id, item["id"])
+            except (PlaidItemStoreError, SupabaseNotConfiguredError) as store_error:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Plaid requires you to reconnect, but the item status could not be updated.",
+                ) from store_error
+            raise HTTPException(
+                status_code=409,
+                detail="Your bank requires reconnection. Use the Reconnect button.",
+            ) from error
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid transaction sync failed.",
+        ) from error
 
     transactions = []
 
@@ -421,7 +811,116 @@ def simple_transactions(
             detail="Transactions were saved to SQLite but could not be fully written to Supabase.",
         ) from supabase_error
 
+    try:
+        update_plaid_item_sync_time(
+            user.user_id,
+            item["id"],
+            datetime.now(timezone.utc).isoformat(),
+        )
+    except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Transactions were imported, but the successful sync time "
+                "could not be recorded."
+            ),
+        ) from error
+
     return transactions
+
+
+@app.post("/plaid-items/{item_id}/sync")
+def sync_plaid_item(
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    imported = simple_transactions(item_id=item_id, user=user)
+    return {
+        "imported_count": len(imported),
+        "transactions": imported,
+    }
+
+
+@app.delete("/plaid-items/{item_id}")
+def disconnect_plaid_item(
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    item = _get_user_plaid_item(
+        user.user_id,
+        item_id,
+        allowed_statuses=("active", "reauth_required", "duplicate_cleanup_required"),
+    )
+    try:
+        _call_plaid(
+            remove_item,
+            item["access_token"],
+            item["environment"],
+        )
+    except ApiException as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid could not disconnect this institution.",
+        ) from error
+
+    try:
+        finalize_plaid_item_disconnect(user.user_id, item_id)
+    except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Plaid disconnected the institution, but local history could "
+                "not be updated. Retry disconnect or contact support."
+            ),
+        ) from error
+    return {"item_id": item_id, "status": "disconnected"}
+
+
+@app.post("/plaid-items/{item_id}/reconnect-link-token")
+def reconnect_link_token(
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    item = _get_user_plaid_item(
+        user.user_id,
+        item_id,
+        allowed_statuses=("active", "reauth_required"),
+    )
+    try:
+        return _call_plaid(
+            create_update_link_token,
+            user.user_id,
+            item["access_token"],
+            item["environment"],
+        )
+    except ApiException as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid could not start the institution reconnection flow.",
+        ) from error
+
+
+@app.post("/plaid-items/{item_id}/reconnect-complete")
+def reconnect_complete(
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    _get_user_plaid_item(
+        user.user_id,
+        item_id,
+        allowed_statuses=("reauth_required",),
+    )
+    try:
+        mark_plaid_item_reconnected(user.user_id, item_id)
+    except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The reconnected institution status could not be updated.",
+        ) from error
+    imported = simple_transactions(item_id=item_id, user=user)
+    return {
+        "imported_count": len(imported),
+    }
 
 
 @app.get("/dashboard-data")

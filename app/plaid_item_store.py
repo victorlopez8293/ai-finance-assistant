@@ -61,6 +61,9 @@ def store_plaid_item(
     plaid_item_id,
     access_token,
     environment=None,
+    institution_id=None,
+    institution_name=None,
+    status="active",
 ):
     environment = PLAID_ENV if environment is None else environment
     if not user_id or not plaid_item_id or not access_token:
@@ -71,18 +74,23 @@ def store_plaid_item(
         raise PlaidItemStoreNotConfiguredError(
             "The Plaid Item environment must be sandbox, development, or production."
         )
+    if status not in {"active", "duplicate_cleanup_required"}:
+        raise PlaidItemStoreError("Unsupported Plaid Item status.")
 
     ciphertext = _get_fernet().encrypt(access_token.encode("utf-8")).decode("ascii")
     response = _run_query(
         "storage",
         get_supabase_client().rpc(
-            "store_plaid_item_with_secret",
+            "store_plaid_item_with_secret_v2",
             {
                 "p_user_id": user_id,
                 "p_plaid_item_id": plaid_item_id,
                 "p_environment": environment,
                 "p_access_token_ciphertext": ciphertext,
                 "p_key_version": _TOKEN_KEY_VERSION,
+                "p_institution_id": institution_id,
+                "p_institution_name": institution_name,
+                "p_status": status,
             },
         ),
     )
@@ -90,7 +98,7 @@ def store_plaid_item(
     if isinstance(item_id, list) and len(item_id) == 1:
         item_id = item_id[0]
     if isinstance(item_id, dict):
-        item_id = item_id.get("store_plaid_item_with_secret")
+        item_id = item_id.get("store_plaid_item_with_secret_v2")
     if not isinstance(item_id, str) or not item_id:
         raise PlaidItemStoreError(
             "Supabase did not return the stored Plaid Item ID."
@@ -121,10 +129,22 @@ def list_plaid_items(user_id, environment=None):
         "listing",
         query.order("created_at", desc=True),
     )
-    return response.data or []
+    items = response.data or []
+    for item in items:
+        account_response = _run_query(
+            "account count",
+            get_supabase_client()
+            .table("accounts")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("item_id", item["id"])
+            .eq("is_active", True),
+        )
+        item["account_count"] = len(account_response.data or [])
+    return items
 
 
-def get_plaid_item(user_id, item_id=None):
+def get_plaid_item(user_id, item_id=None, allowed_statuses=("active",)):
     items = list_plaid_items(user_id)
     if item_id is not None:
         matches = [item for item in items if item.get("id") == item_id]
@@ -132,20 +152,22 @@ def get_plaid_item(user_id, item_id=None):
             raise PlaidItemNotFoundError("Plaid Item was not found.")
         item = matches[0]
     else:
-        active_items = [item for item in items if item.get("status") == "active"]
-        if len(active_items) > 1:
+        eligible_items = [
+            item for item in items if item.get("status") in allowed_statuses
+        ]
+        if len(eligible_items) > 1:
             raise PlaidItemSelectionRequiredError(
                 "Select a Plaid Item when multiple Items are linked."
             )
-        if not active_items:
+        if not eligible_items:
             if items:
                 raise PlaidItemTokenUnavailableError(
                     "The linked Plaid Item must be reconnected."
                 )
             raise PlaidItemNotFoundError("No Plaid Item is linked.")
-        item = active_items[0]
+        item = eligible_items[0]
 
-    if item.get("status") != "active":
+    if item.get("status") not in allowed_statuses:
         raise PlaidItemTokenUnavailableError(
             "The linked Plaid Item must be reconnected."
         )
@@ -184,3 +206,98 @@ def get_plaid_item(user_id, item_id=None):
         **item,
         "access_token": access_token,
     }
+
+
+def update_plaid_item_metadata(
+    user_id,
+    item_id,
+    institution_id,
+    institution_name,
+):
+    response = _run_query(
+        "metadata update",
+        get_supabase_client()
+        .table("plaid_items")
+        .update(
+            {
+                "institution_id": institution_id,
+                "institution_name": institution_name,
+            }
+        )
+        .eq("id", item_id)
+        .eq("user_id", user_id)
+        .select("id"),
+    )
+    if not response.data:
+        raise PlaidItemNotFoundError("Plaid Item was not found.")
+
+
+def update_plaid_item_sync_time(user_id, item_id, synced_at):
+    response = _run_query(
+        "sync time update",
+        get_supabase_client()
+        .table("plaid_items")
+        .update(
+            {
+                "last_successful_sync_at": synced_at,
+            }
+        )
+        .eq("id", item_id)
+        .eq("user_id", user_id)
+        .select("id"),
+    )
+    if not response.data:
+        raise PlaidItemNotFoundError("Plaid Item was not found.")
+
+
+def mark_plaid_item_reconnected(user_id, item_id):
+    response = _run_query(
+        "reconnect",
+        get_supabase_client()
+        .table("plaid_items")
+        .update(
+            {
+                "status": "active",
+            }
+        )
+        .eq("id", item_id)
+        .eq("user_id", user_id)
+        .eq("status", "reauth_required")
+        .select("id"),
+    )
+    if not response.data:
+        raise PlaidItemNotFoundError("Plaid Item was not found.")
+
+
+def mark_plaid_item_reauth_required(user_id, item_id):
+    response = _run_query(
+        "reauthentication status update",
+        get_supabase_client()
+        .table("plaid_items")
+        .update(
+            {
+                "status": "reauth_required",
+            }
+        )
+        .eq("id", item_id)
+        .eq("user_id", user_id)
+        .eq("status", "active")
+        .select("id"),
+    )
+    if not response.data:
+        raise PlaidItemNotFoundError("Plaid Item was not found.")
+
+
+def finalize_plaid_item_disconnect(user_id, item_id):
+    response = _run_query(
+        "disconnect",
+        get_supabase_client().rpc(
+            "finalize_plaid_item_disconnect",
+            {
+                "p_user_id": user_id,
+                "p_item_id": item_id,
+            },
+        ),
+    )
+    if response.data is not True:
+        raise PlaidItemNotFoundError("Plaid Item was not found.")

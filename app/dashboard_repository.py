@@ -161,6 +161,7 @@ def _fetch_supabase_transactions(
         )
         .eq("user_id", user_id)
         .eq("plaid_items.environment", environment)
+        .eq("excluded_from_dashboard", False)
     )
 
     if month is not None:

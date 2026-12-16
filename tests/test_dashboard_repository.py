@@ -139,6 +139,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             [
                 ("user_id", USER_ID),
                 ("plaid_items.environment", "production"),
+                ("excluded_from_dashboard", False),
             ],
         )
         self.assertEqual(query.ordering, [("transaction_date", True)])
@@ -363,6 +364,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             [
                 ("user_id", USER_ID),
                 ("plaid_items.environment", "sandbox"),
+                ("excluded_from_dashboard", False),
             ],
         )
         self.assertEqual(
@@ -555,6 +557,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             [
                 ("user_id", USER_ID),
                 ("plaid_items.environment", "sandbox"),
+                ("excluded_from_dashboard", False),
             ],
         )
         self.assertEqual(
@@ -769,6 +772,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             [
                 ("user_id", USER_ID),
                 ("plaid_items.environment", "production"),
+                ("excluded_from_dashboard", False),
             ],
         )
         self.assertEqual(query.range_calls, [(0, 999)])

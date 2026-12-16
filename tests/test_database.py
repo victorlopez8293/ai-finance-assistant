@@ -91,7 +91,67 @@ class DatabaseEnvironmentTests(unittest.TestCase):
             )
         ]
         self.assertEqual(primary_key, ["environment", "item_id", "id"])
-        self.assertIn("custom_category", {column[1] for column in columns})
+        column_names = {column[1] for column in columns}
+        self.assertIn("custom_category", column_names)
+        self.assertIn("excluded_from_dashboard", column_names)
+
+    def test_excluded_duplicate_transactions_are_omitted_from_dashboard_reads(self):
+        create_tables()
+        save_transaction(
+            "included",
+            "Current account",
+            12.5,
+            "2026-12-01",
+            "FOOD",
+            environment="production",
+            item_id="item-1",
+        )
+        save_transaction(
+            "duplicate",
+            "Duplicate account",
+            12.5,
+            "2026-11-01",
+            "FOOD",
+            environment="production",
+            item_id="item-2",
+        )
+        connection = sqlite3.connect(self.database_path)
+        connection.execute(
+            "UPDATE transactions SET excluded_from_dashboard = 1 "
+            "WHERE id = 'duplicate'"
+        )
+        connection.commit()
+        connection.close()
+
+        self.assertEqual(
+            get_dashboard_transactions(environment="production"),
+            [(12.5, "FOOD", None)],
+        )
+        self.assertEqual(
+            get_recent_transactions(environment="production"),
+            [
+                (
+                    "included",
+                    "item-1",
+                    "Current account",
+                    12.5,
+                    "2026-12-01",
+                    "FOOD",
+                    None,
+                )
+            ],
+        )
+        self.assertEqual(
+            get_transactions_by_category(
+                "FOOD",
+                environment="production",
+            ),
+            [("Current account", 12.5, "2026-12-01")],
+        )
+        self.assertEqual(
+            get_available_months(environment="production"),
+            ["2026-12"],
+        )
 
     def test_queries_and_transaction_ids_are_environment_scoped(self):
         create_tables()

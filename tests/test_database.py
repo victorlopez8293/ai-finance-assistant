@@ -7,10 +7,12 @@ from unittest.mock import patch
 from app.database import (
     create_tables,
     get_available_months,
-    get_dashboard_data,
+    get_dashboard_transactions,
     get_recent_transactions,
+    reset_transaction_category,
     get_transactions_by_category,
     save_transaction,
+    update_transaction_category,
 )
 
 
@@ -89,6 +91,7 @@ class DatabaseEnvironmentTests(unittest.TestCase):
             )
         ]
         self.assertEqual(primary_key, ["environment", "item_id", "id"])
+        self.assertIn("custom_category", {column[1] for column in columns})
 
     def test_queries_and_transaction_ids_are_environment_scoped(self):
         create_tables()
@@ -120,18 +123,37 @@ class DatabaseEnvironmentTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            get_dashboard_data(environment="sandbox"),
-            [("FOOD", 12.5), ("SHOPPING", 20.0)],
+            get_dashboard_transactions(environment="sandbox"),
+            [
+                (12.5, "FOOD", None),
+                (20.0, "SHOPPING", None),
+            ],
         )
         self.assertEqual(
-            get_dashboard_data(environment="production"),
-            [("TRAVEL", 90.0)],
+            get_dashboard_transactions(environment="production"),
+            [(90.0, "TRAVEL", None)],
         )
         self.assertEqual(
             get_recent_transactions(environment="sandbox"),
             [
-                ("Second Sandbox shop", 20.0, "2026-12-02"),
-                ("Sandbox shop", 12.5, "2026-12-01"),
+                (
+                    "shared-id",
+                    "another-sandbox-item",
+                    "Second Sandbox shop",
+                    20.0,
+                    "2026-12-02",
+                    "SHOPPING",
+                    None,
+                ),
+                (
+                    "shared-id",
+                    "legacy-unassigned",
+                    "Sandbox shop",
+                    12.5,
+                    "2026-12-01",
+                    "FOOD",
+                    None,
+                ),
             ],
         )
         self.assertEqual(
@@ -144,6 +166,119 @@ class DatabaseEnvironmentTests(unittest.TestCase):
         self.assertEqual(
             get_available_months(environment="sandbox"),
             ["2026-12"],
+        )
+
+    def test_category_override_is_preserved_and_used_by_dashboard_queries(self):
+        create_tables()
+        save_transaction(
+            "txn-1",
+            "First shop",
+            12.5,
+            "2026-12-01",
+            "FOOD_AND_DRINK",
+            item_id="item-1",
+        )
+        save_transaction(
+            "txn-2",
+            "Second shop",
+            7.5,
+            "2026-12-02",
+            "GENERAL_MERCHANDISE",
+            item_id="item-1",
+        )
+        save_transaction(
+            "txn-3",
+            "January shop",
+            10.0,
+            "2027-01-02",
+            "FOOD_AND_DRINK",
+            item_id="item-1",
+        )
+
+        self.assertTrue(
+            update_transaction_category(
+                "txn-1",
+                "item-1",
+                "TRAVEL",
+            )
+        )
+        save_transaction(
+            "txn-1",
+            "First shop",
+            12.5,
+            "2026-12-01",
+            "FOOD_AND_DRINK",
+            item_id="item-1",
+        )
+
+        self.assertEqual(
+            get_dashboard_transactions(month="2026-12"),
+            [
+                (12.5, "FOOD_AND_DRINK", "TRAVEL"),
+                (7.5, "GENERAL_MERCHANDISE", None),
+            ],
+        )
+        self.assertEqual(
+            get_transactions_by_category("TRAVEL", month="2026-12"),
+            [("First shop", 12.5, "2026-12-01")],
+        )
+        self.assertEqual(
+            get_dashboard_transactions(month="2027-01"),
+            [(10.0, "FOOD_AND_DRINK", None)],
+        )
+
+        self.assertTrue(reset_transaction_category("txn-1", "item-1"))
+        self.assertEqual(
+            get_dashboard_transactions(month="2026-12"),
+            [
+                (12.5, "FOOD_AND_DRINK", None),
+                (7.5, "GENERAL_MERCHANDISE", None),
+            ],
+        )
+
+    def test_category_override_update_is_scoped_to_item_and_environment(self):
+        create_tables()
+        save_transaction(
+            "shared-id",
+            "Sandbox shop",
+            12.5,
+            "2026-12-01",
+            "FOOD_AND_DRINK",
+            item_id="sandbox-item",
+        )
+        save_transaction(
+            "shared-id",
+            "Production shop",
+            12.5,
+            "2026-12-01",
+            "FOOD_AND_DRINK",
+            environment="production",
+            item_id="production-item",
+        )
+
+        self.assertFalse(
+            update_transaction_category(
+                "shared-id",
+                "production-item",
+                "TRAVEL",
+                environment="sandbox",
+            )
+        )
+        self.assertTrue(
+            update_transaction_category(
+                "shared-id",
+                "sandbox-item",
+                "TRAVEL",
+                environment="sandbox",
+            )
+        )
+        self.assertEqual(
+            get_dashboard_transactions(environment="sandbox"),
+            [(12.5, "FOOD_AND_DRINK", "TRAVEL")],
+        )
+        self.assertEqual(
+            get_dashboard_transactions(environment="production"),
+            [(12.5, "FOOD_AND_DRINK", None)],
         )
 
 

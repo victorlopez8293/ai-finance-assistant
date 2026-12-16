@@ -68,11 +68,84 @@
         }
 
         .spending-summary {
+            margin-bottom: 30px;
+        }
+
+        .cash-flow-metrics {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .cash-flow-card {
+            min-width: 0;
+            padding: 18px 16px;
+            border: 1px solid #e8ece8;
+            border-radius: 14px;
+            background: #fff;
+            color: inherit;
+            font: inherit;
             text-align: center;
-            margin-bottom: 12px;
+            cursor: pointer;
+            transition: border-color .15s ease, background-color .15s ease;
+        }
+
+        .cash-flow-card:hover,
+        .cash-flow-card.selected {
+            border-color: #9bb9a5;
+            background: #f0f5f1;
+        }
+
+        .cash-flow-card:focus-visible {
+            outline: 3px solid #9bb9a5;
+            outline-offset: 2px;
+        }
+
+        .mobile-metric-selector,
+        .dashboard-view-label {
+            display: none;
+        }
+
+        .net-cash-flow-breakdown {
+            position: absolute;
+            inset: 12px;
+            display: grid;
+            align-content: center;
+            gap: 12px;
+            padding: 20px;
+            overflow-y: auto;
+            border: 1px solid #e8ece8;
+            border-radius: 14px;
+            background: #fff;
+        }
+
+        .net-cash-flow-breakdown[hidden] {
+            display: none;
+        }
+
+        .net-flow-equation {
+            color: #728078;
+            text-align: center;
+        }
+
+        .net-flow-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 9px 0;
+            border-bottom: 1px solid #edf0ed;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .net-flow-row:last-child {
+            border-bottom: 0;
+            color: #17211d;
+            font-weight: 650;
         }
 
         .eyebrow {
+            display: block;
+            margin: 0;
             color: #728078;
             font-size: .78rem;
             font-weight: 650;
@@ -80,13 +153,18 @@
             text-transform: uppercase;
         }
 
-        .total {
-            margin-top: 10px;
-            font-size: clamp(2.8rem, 8vw, 4.5rem);
+        .cash-flow-value {
+            display: block;
+            margin: 10px 0 0;
+            font-size: clamp(1.35rem, 3.2vw, 2rem);
             font-weight: 650;
-            letter-spacing: -.07em;
+            letter-spacing: -.04em;
             line-height: 1.05;
             font-variant-numeric: tabular-nums;
+        }
+
+        .cash-flow-value.negative {
+            color: #a63c36;
         }
 
         .period-label {
@@ -100,6 +178,13 @@
             width: min(100%, 470px);
             height: 360px;
             margin: 0 auto 34px;
+        }
+
+        .chart-wrap .empty-state {
+            position: absolute;
+            top: 50%;
+            width: 100%;
+            transform: translateY(-50%);
         }
 
         .section-heading {
@@ -214,6 +299,18 @@
         .category-amount {
             font-variant-numeric: tabular-nums;
             font-weight: 600;
+        }
+
+        .category-values {
+            display: grid;
+            justify-items: end;
+            gap: 4px;
+        }
+
+        .category-breakdown {
+            color: #87928b;
+            font-size: .76rem;
+            font-variant-numeric: tabular-nums;
         }
 
         .category-arrow {
@@ -370,6 +467,8 @@
 
         .transaction-row {
             display: flex;
+            align-items: center;
+            flex-wrap: wrap;
             justify-content: space-between;
             gap: 16px;
             padding: 13px 0;
@@ -392,20 +491,147 @@
             font-weight: 600;
         }
 
+        .transaction-amount-details {
+            display: grid;
+            justify-items: end;
+            gap: 3px;
+        }
+
+        .transaction-flow-type {
+            color: #728078;
+            font-size: .75rem;
+        }
+
+        .transaction-category-control {
+            display: grid;
+            justify-items: end;
+            gap: 5px;
+        }
+
+        .transaction-category-select {
+            max-width: 190px;
+            padding: 7px 28px 7px 9px;
+            font-size: .82rem;
+        }
+
+        .transaction-category-label {
+            color: #87928b;
+            font-size: .74rem;
+        }
+
         @media (max-width: 560px) {
             body {
-                padding: 28px 18px 44px;
+                padding: 20px 14px 36px;
             }
 
             .page-header {
                 align-items: flex-start;
                 flex-direction: column;
-                margin-bottom: 40px;
+                margin-bottom: 24px;
+            }
+
+            .bank-connections {
+                margin-bottom: 18px;
+                padding-bottom: 16px;
+            }
+
+            .spending-summary {
+                margin-bottom: 12px;
+            }
+
+            .cash-flow-metrics {
+                display: none;
+            }
+
+            .mobile-metric-selector {
+                display: flex;
+                width: calc(100% + 28px);
+                gap: 8px;
+                margin-inline: -14px;
+                padding: 4px 18px 10px;
+                overflow-x: auto;
+                overscroll-behavior-x: contain;
+                scroll-snap-type: x proximity;
+                -webkit-overflow-scrolling: touch;
+            }
+
+            .mobile-metric-button {
+                display: grid;
+                flex: 0 0 148px;
+                align-content: center;
+                gap: 5px;
+                min-height: 72px;
+                padding: 10px 12px;
+                border: 1px solid #dfe5e0;
+                border-radius: 12px;
+                background: #fff;
+                color: #17211d;
+                font: inherit;
+                text-align: left;
+                scroll-snap-align: start;
+                cursor: pointer;
+            }
+
+            .mobile-metric-button.selected {
+                border-color: #315c4b;
+                background: #eaf2ec;
+                box-shadow: inset 0 0 0 1px #315c4b;
+            }
+
+            .mobile-metric-button:focus-visible {
+                outline: 3px solid #315c4b;
+                outline-offset: 2px;
+            }
+
+            .mobile-metric-label {
+                color: #43564a;
+                font-size: .76rem;
+                font-weight: 650;
+                letter-spacing: .04em;
+                line-height: 1.25;
+            }
+
+            .mobile-metric-value {
+                font-size: 1.05rem;
+                font-weight: 650;
+                font-variant-numeric: tabular-nums;
+                line-height: 1.1;
+            }
+
+            .mobile-metric-value.negative {
+                color: #a63c36;
+            }
+
+            .dashboard-view-label {
+                display: block;
+                margin-bottom: 8px;
+                color: #314238;
+                font-size: 1rem;
+                font-weight: 650;
             }
 
             .chart-wrap {
-                height: 300px;
-                margin-bottom: 28px;
+                height: 250px;
+                margin-bottom: 20px;
+            }
+
+            .chart-wrap canvas {
+                max-width: 100%;
+            }
+
+            .net-cash-flow-breakdown {
+                inset: 8px;
+                gap: 6px;
+                padding: 12px;
+            }
+
+            .net-flow-row {
+                padding: 6px 0;
+                font-size: .92rem;
+            }
+
+            .transaction-category-select {
+                max-width: 150px;
             }
         }
     </style>
@@ -451,19 +677,80 @@
             </section>
 
             <section class="spending-summary" aria-live="polite">
-                <p class="eyebrow">Total spending</p>
-                <p id="total" class="total">Loading...</p>
+                <div class="cash-flow-metrics">
+                    <button class="cash-flow-card" type="button" data-summary-mode="income" aria-pressed="false">
+                        <span class="eyebrow">Income</span>
+                        <span id="income-total" class="cash-flow-value">Loading...</span>
+                    </button>
+                    <button class="cash-flow-card selected" type="button" data-summary-mode="expenses" aria-pressed="true">
+                        <span class="eyebrow">Expenses</span>
+                        <span id="expenses-total" class="cash-flow-value">Loading...</span>
+                    </button>
+                    <button class="cash-flow-card" type="button" data-summary-mode="refunds" aria-pressed="false">
+                        <span class="eyebrow">Refunds</span>
+                        <span id="refunds-total" class="cash-flow-value">Loading...</span>
+                    </button>
+                    <button class="cash-flow-card" type="button" data-summary-mode="net_cash_flow" aria-pressed="false">
+                        <span class="eyebrow">Net Cash Flow</span>
+                        <span id="net-cash-flow-total" class="cash-flow-value">Loading...</span>
+                    </button>
+                </div>
+                <div class="mobile-metric-selector" role="group" aria-label="Choose dashboard view">
+                    <button class="mobile-metric-button selected" type="button" data-summary-mode="expenses" aria-pressed="true">
+                        <span class="mobile-metric-label">Expenses</span>
+                        <span id="mobile-expenses-total" class="mobile-metric-value">Loading...</span>
+                    </button>
+                    <button class="mobile-metric-button" type="button" data-summary-mode="refunds" aria-pressed="false">
+                        <span class="mobile-metric-label">Refunds</span>
+                        <span id="mobile-refunds-total" class="mobile-metric-value">Loading...</span>
+                    </button>
+                    <button class="mobile-metric-button" type="button" data-summary-mode="income" aria-pressed="false">
+                        <span class="mobile-metric-label">Income</span>
+                        <span id="mobile-income-total" class="mobile-metric-value">Loading...</span>
+                    </button>
+                    <button class="mobile-metric-button" type="button" data-summary-mode="net_cash_flow" aria-pressed="false">
+                        <span class="mobile-metric-label">Net Cash Flow</span>
+                        <span id="mobile-net-cash-flow-total" class="mobile-metric-value">Loading...</span>
+                    </button>
+                </div>
                 <p id="period-label" class="period-label"></p>
             </section>
 
-            <section aria-label="Spending breakdown">
+            <section id="category-breakdown-section" aria-label="Expense breakdown">
+                <p id="dashboard-view-label" class="dashboard-view-label" aria-live="polite">
+                    Viewing: Expenses
+                </p>
                 <div class="chart-wrap">
-                    <canvas id="spendingChart" aria-label="Spending by category"></canvas>
+                    <canvas id="spendingChart" aria-label="Expenses by category"></canvas>
+                    <p id="expense-chart-empty" class="empty-state" hidden>
+                        No expenses in this period.
+                    </p>
+                    <div id="net-cash-flow-breakdown" class="net-cash-flow-breakdown" hidden>
+                        <p class="net-flow-equation">
+                            Income + Refunds − Expenses = Net Cash Flow
+                        </p>
+                        <div class="net-flow-row">
+                            <span>Income</span>
+                            <strong id="flow-income"></strong>
+                        </div>
+                        <div class="net-flow-row">
+                            <span>Refunds</span>
+                            <strong id="flow-refunds"></strong>
+                        </div>
+                        <div class="net-flow-row">
+                            <span>Expenses</span>
+                            <strong id="flow-expenses"></strong>
+                        </div>
+                        <div class="net-flow-row">
+                            <span>Net Cash Flow</span>
+                            <strong id="flow-net-cash-flow"></strong>
+                        </div>
+                    </div>
                 </div>
             </section>
 
             <section aria-labelledby="categories-heading">
-                <h2 id="categories-heading" class="section-heading">Top spending categories</h2>
+                <h2 id="categories-heading" class="section-heading">Expense categories</h2>
                 <div id="categories" class="category-list"></div>
             </section>
 
@@ -506,9 +793,12 @@
         });
         let categoryChart = null;
         let currentMonth = '';
+        let selectedSummaryMode = 'expenses';
+        let latestDashboardSummary = null;
         let accessToken = null;
         let activeUserId = null;
         let supabaseClient = null;
+        let transactionCategories = [];
 
         const loginPanel = document.getElementById('login-panel');
         const dashboardPanel = document.getElementById('dashboard-panel');
@@ -669,6 +959,18 @@
             );
         }
 
+        function updateDashboardViewLabel() {
+            const modeLabels = {
+                income: 'Income',
+                expenses: 'Expenses',
+                refunds: 'Refunds',
+                net_cash_flow: 'Net Cash Flow'
+            };
+            document.getElementById('dashboard-view-label').textContent = (
+                `Viewing: ${modeLabels[selectedSummaryMode]}`
+            );
+        }
+
         async function loadMonths() {
             const months = await fetchJson('/months');
             const select = document.getElementById('month-select');
@@ -696,22 +998,56 @@
             };
         }
 
-        function renderChart(data) {
+        function renderChart(summary, mode) {
             if (categoryChart) {
                 categoryChart.destroy();
                 categoryChart = null;
             }
 
-            const labels = data.map(item => item.category.replaceAll('_', ' '));
-            const amounts = data.map(item => Math.abs(item.amount));
+            const canvas = document.getElementById('spendingChart');
+            const emptyState = document.getElementById('expense-chart-empty');
+            const netBreakdown = document.getElementById('net-cash-flow-breakdown');
+            const breakdownSection = document.getElementById('category-breakdown-section');
+            if (mode === 'net_cash_flow') {
+                canvas.hidden = true;
+                emptyState.hidden = true;
+                netBreakdown.hidden = false;
+                breakdownSection.setAttribute('aria-label', 'Net cash flow breakdown');
+                document.getElementById('flow-income').textContent = currency.format(summary.income);
+                document.getElementById('flow-refunds').textContent = currency.format(summary.refunds);
+                document.getElementById('flow-expenses').textContent = currency.format(summary.expenses);
+                document.getElementById('flow-net-cash-flow').textContent = currency.format(summary.net_cash_flow);
+                return;
+            }
 
-            categoryChart = new Chart(document.getElementById('spendingChart'), {
+            netBreakdown.hidden = true;
+            breakdownSection.setAttribute('aria-label', `${mode} breakdown`);
+            const categoryDataKey = mode;
+            const activeCategories = summary.categories.filter(
+                item => item[categoryDataKey] > 0
+            );
+            if (activeCategories.length === 0) {
+                canvas.hidden = true;
+                emptyState.textContent = `No ${mode} in this period.`;
+                emptyState.hidden = false;
+                return;
+            }
+
+            canvas.hidden = false;
+            emptyState.hidden = true;
+            canvas.setAttribute('aria-label', `${mode} by category`);
+            const labels = activeCategories.map(item => item.category.replaceAll('_', ' '));
+            const amounts = activeCategories.map(item => item[categoryDataKey]);
+
+            categoryChart = new Chart(canvas, {
                 type: 'doughnut',
                 data: {
                     labels,
                     datasets: [{
                         data: amounts,
-                        backgroundColor: data.map((_, index) => chartColors[index % chartColors.length]),
+                        backgroundColor: activeCategories.map(
+                            (_, index) => chartColors[index % chartColors.length]
+                        ),
                         borderWidth: 0,
                         hoverOffset: 5
                     }]
@@ -731,20 +1067,41 @@
             });
         }
 
-        function renderCategories(data, total) {
+        function renderCategories(data, mode, summary) {
             const container = document.getElementById('categories');
             container.replaceChildren();
+            const headingLabels = {
+                income: 'Income categories',
+                expenses: 'Expense categories',
+                refunds: 'Refund categories',
+                net_cash_flow: 'Cash flow by category'
+            };
+            const valueLabels = {
+                income: 'income',
+                expenses: 'expenses',
+                refunds: 'refunds'
+            };
+            document.getElementById('categories-heading').textContent = headingLabels[mode];
 
-            if (data.length === 0) {
+            const activeCategories = data.filter(item => {
+                if (mode === 'net_cash_flow') {
+                    return item.income > 0 || item.expenses > 0 || item.refunds > 0;
+                }
+                return item[mode] > 0;
+            });
+            if (activeCategories.length === 0) {
                 const empty = document.createElement('p');
                 empty.className = 'empty-state';
-                empty.textContent = 'No spending found for this month.';
+                empty.textContent = `No ${mode.replace('_', ' ')} found for this month.`;
                 container.append(empty);
                 return;
             }
 
-            data.forEach((item, index) => {
-                const amount = Math.abs(item.amount);
+            activeCategories.slice().sort((a, b) => {
+                const amountA = mode === 'net_cash_flow' ? a.net_cash_flow : a[mode];
+                const amountB = mode === 'net_cash_flow' ? b.net_cash_flow : b[mode];
+                return amountB - amountA;
+            }).forEach((item, index) => {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'category-item';
@@ -758,22 +1115,83 @@
                 name.className = 'category-name';
                 name.textContent = item.category.replaceAll('_', ' ');
 
+                const values = document.createElement('span');
+                values.className = 'category-values';
                 const value = document.createElement('span');
                 value.className = 'category-amount';
-                value.textContent = currency.format(amount);
-                value.title = `${total ? Math.round(amount / total * 100) : 0}% of spending`;
+                if (mode === 'net_cash_flow') {
+                    value.textContent = `${currency.format(item.net_cash_flow)} net cash flow`;
+                } else {
+                    value.textContent = `${currency.format(item[mode])} ${valueLabels[mode]}`;
+                    value.title = `${
+                        summary[mode]
+                            ? Math.round(item[mode] / summary[mode] * 100)
+                            : 0
+                    }% of ${valueLabels[mode]}`;
+                }
+
+                const breakdown = document.createElement('span');
+                breakdown.className = 'category-breakdown';
+                if (mode === 'net_cash_flow') {
+                    breakdown.textContent = (
+                        `Income: ${currency.format(item.income)} · `
+                        + `Refunds: ${currency.format(item.refunds)} · `
+                        + `Expenses: ${currency.format(item.expenses)}`
+                    );
+                } else if (mode === 'expenses') {
+                    breakdown.textContent = (
+                        `Refunds: ${currency.format(item.refunds)} · `
+                        + `Net expense: ${currency.format(item.net)}`
+                    );
+                } else if (mode === 'refunds') {
+                    breakdown.textContent = (
+                        `Expenses: ${currency.format(item.expenses)} · `
+                        + `Net expense: ${currency.format(item.net)}`
+                    );
+                } else {
+                    breakdown.textContent = (
+                        `Net cash flow: ${currency.format(item.net_cash_flow)}`
+                    );
+                }
+                values.append(value, breakdown);
 
                 const arrow = document.createElement('span');
                 arrow.className = 'category-arrow';
                 arrow.setAttribute('aria-hidden', 'true');
                 arrow.textContent = '›';
 
-                button.append(dot, name, value, arrow);
+                button.append(dot, name, values, arrow);
                 container.append(button);
             });
         }
 
-        function renderTransactionRows(container, data, emptyMessage) {
+        function renderDashboardSummary(summary) {
+            updateDashboardViewLabel();
+            renderChart(summary, selectedSummaryMode);
+            renderCategories(summary.categories, selectedSummaryMode, summary);
+        }
+
+        document.querySelectorAll('[data-summary-mode]').forEach(button => {
+            button.addEventListener('click', () => {
+                selectedSummaryMode = button.dataset.summaryMode;
+                updateDashboardViewLabel();
+                document.querySelectorAll('[data-summary-mode]').forEach(card => {
+                    const selected = card.dataset.summaryMode === selectedSummaryMode;
+                    card.classList.toggle('selected', selected);
+                    card.setAttribute('aria-pressed', String(selected));
+                });
+                if (latestDashboardSummary) {
+                    renderDashboardSummary(latestDashboardSummary);
+                }
+            });
+        });
+
+        function renderTransactionRows(
+            container,
+            data,
+            emptyMessage,
+            allowCategoryEdits = false
+        ) {
             container.replaceChildren();
 
             if (data.length === 0) {
@@ -797,11 +1215,105 @@
                 date.textContent = item.date;
                 details.append(merchant, date);
 
+                const amountDetails = document.createElement('div');
+                amountDetails.className = 'transaction-amount-details';
                 const amount = document.createElement('span');
                 amount.className = 'transaction-amount';
-                amount.textContent = currency.format(Math.abs(item.amount));
+                amount.textContent = currency.format(item.amount);
+                amountDetails.append(amount);
+                if (allowCategoryEdits && item.amount < 0) {
+                    const flowType = document.createElement('span');
+                    flowType.className = 'transaction-flow-type';
+                    flowType.textContent = item.category === 'INCOME' ? 'Income' : 'Refund';
+                    amountDetails.append(flowType);
+                }
 
-                row.append(details, amount);
+                row.append(details, amountDetails);
+                if (allowCategoryEdits) {
+                    const categoryControl = document.createElement('div');
+                    categoryControl.className = 'transaction-category-control';
+
+                    const categoryLabel = document.createElement('span');
+                    categoryLabel.className = 'transaction-category-label';
+                    categoryLabel.textContent = item.plaid_category
+                        ? `Plaid: ${item.plaid_category.replaceAll('_', ' ')}`
+                        : 'Plaid: Uncategorized';
+
+                    const categorySelect = document.createElement('select');
+                    categorySelect.className = 'transaction-category-select';
+                    categorySelect.setAttribute(
+                        'aria-label',
+                        `Change category for ${item.merchant || 'transaction'}`
+                    );
+
+                    const currentCategory = item.custom_category || item.plaid_category;
+                    const categoryOptions = [...transactionCategories];
+                    if (currentCategory && !categoryOptions.includes(currentCategory)) {
+                        categoryOptions.push(currentCategory);
+                    }
+                    if (!currentCategory) {
+                        const placeholder = document.createElement('option');
+                        placeholder.value = '';
+                        placeholder.textContent = 'Select category';
+                        placeholder.selected = true;
+                        placeholder.disabled = true;
+                        categorySelect.append(placeholder);
+                    }
+                    categoryOptions.forEach(category => {
+                        const option = document.createElement('option');
+                        option.value = category;
+                        option.textContent = category.replaceAll('_', ' ');
+                        option.selected = category === currentCategory;
+                        option.disabled = (
+                            category === currentCategory
+                            && !transactionCategories.includes(category)
+                        );
+                        categorySelect.append(option);
+                    });
+
+                    const resetOption = document.createElement('option');
+                    resetOption.value = '__reset_to_plaid__';
+                    resetOption.textContent = 'Reset to Plaid Category';
+                    resetOption.disabled = !item.custom_category;
+                    categorySelect.append(resetOption);
+                    categorySelect.addEventListener('change', async () => {
+                        const selectedCategory = categorySelect.value;
+                        categorySelect.disabled = true;
+                        setDashboardMessage('');
+
+                        try {
+                            const itemQuery = new URLSearchParams({
+                                item_id: item.item_id
+                            });
+                            const reset = selectedCategory === '__reset_to_plaid__';
+                            await fetchJson(
+                                `/transactions/${encodeURIComponent(item.id)}/category?${itemQuery}`,
+                                reset
+                                    ? { method: 'DELETE' }
+                                    : {
+                                        method: 'PATCH',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ category: selectedCategory })
+                                    }
+                            );
+                            await Promise.all([
+                                loadDashboard(),
+                                loadRecentTransactions()
+                            ]);
+                            setDashboardMessage(
+                                reset
+                                    ? 'Transaction category reset to Plaid.'
+                                    : 'Transaction category updated.'
+                            );
+                        } catch (error) {
+                            setDashboardMessage(error.message, true);
+                            await loadRecentTransactions();
+                        }
+                    });
+
+                    categoryControl.append(categoryLabel, categorySelect);
+                    row.append(categoryControl);
+                }
                 container.append(row);
             });
         }
@@ -810,8 +1322,17 @@
             const container = document.getElementById('recent-transactions');
 
             try {
-                const data = await fetchJson('/recent-transactions');
-                renderTransactionRows(container, data, 'No recent transactions.');
+                const [data, categories] = await Promise.all([
+                    fetchJson('/recent-transactions'),
+                    fetchJson('/transaction-categories')
+                ]);
+                transactionCategories = categories;
+                renderTransactionRows(
+                    container,
+                    data,
+                    'No recent transactions.',
+                    true
+                );
             } catch (error) {
                 container.replaceChildren();
                 const message = document.createElement('p');
@@ -827,18 +1348,68 @@
                 : '';
 
             try {
-                const data = await fetchJson(`/dashboard-data${query}`);
-                data.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+                const summary = await fetchJson(`/dashboard-data${query}`);
+                if (
+                    !summary
+                    || !Array.isArray(summary.categories)
+                    || !Number.isFinite(summary.income)
+                    || !Number.isFinite(summary.expenses)
+                    || !Number.isFinite(summary.refunds)
+                    || !Number.isFinite(summary.net_cash_flow)
+                ) {
+                    throw new Error('The cash-flow response was invalid.');
+                }
+                summary.categories.forEach(category => {
+                    if (
+                        !Number.isFinite(category.income)
+                        || !Number.isFinite(category.expenses)
+                        || !Number.isFinite(category.refunds)
+                        || !Number.isFinite(category.net_cash_flow)
+                    ) {
+                        throw new Error('The category cash-flow response was invalid.');
+                    }
+                });
 
-                const total = data.reduce((sum, item) => sum + Math.abs(item.amount), 0);
-                document.getElementById('total').textContent = currency.format(total);
+                document.getElementById('income-total').textContent = currency.format(summary.income);
+                document.getElementById('expenses-total').textContent = currency.format(summary.expenses);
+                document.getElementById('refunds-total').textContent = currency.format(summary.refunds);
+                document.getElementById('mobile-income-total').textContent = currency.format(summary.income);
+                document.getElementById('mobile-expenses-total').textContent = currency.format(summary.expenses);
+                document.getElementById('mobile-refunds-total').textContent = currency.format(summary.refunds);
+                const netCashFlow = document.getElementById('net-cash-flow-total');
+                netCashFlow.textContent = currency.format(summary.net_cash_flow);
+                netCashFlow.classList.toggle('negative', summary.net_cash_flow < 0);
+                const mobileNetCashFlow = document.getElementById('mobile-net-cash-flow-total');
+                mobileNetCashFlow.textContent = currency.format(summary.net_cash_flow);
+                mobileNetCashFlow.classList.toggle('negative', summary.net_cash_flow < 0);
                 document.getElementById('period-label').textContent = formatMonth(currentMonth);
 
-                renderChart(data);
-                renderCategories(data, total);
+                latestDashboardSummary = summary;
+                renderDashboardSummary(summary);
             } catch (error) {
-                document.getElementById('total').textContent = 'Unavailable';
+                latestDashboardSummary = null;
+                document.getElementById('income-total').textContent = 'Unavailable';
+                document.getElementById('expenses-total').textContent = 'Unavailable';
+                document.getElementById('refunds-total').textContent = 'Unavailable';
+                document.getElementById('mobile-income-total').textContent = 'Unavailable';
+                document.getElementById('mobile-expenses-total').textContent = 'Unavailable';
+                document.getElementById('mobile-refunds-total').textContent = 'Unavailable';
+                const netCashFlow = document.getElementById('net-cash-flow-total');
+                netCashFlow.textContent = 'Unavailable';
+                netCashFlow.classList.remove('negative');
+                const mobileNetCashFlow = document.getElementById('mobile-net-cash-flow-total');
+                mobileNetCashFlow.textContent = 'Unavailable';
+                mobileNetCashFlow.classList.remove('negative');
                 document.getElementById('period-label').textContent = 'Could not load spending data.';
+                if (categoryChart) {
+                    categoryChart.destroy();
+                    categoryChart = null;
+                }
+                document.getElementById('spendingChart').hidden = true;
+                document.getElementById('net-cash-flow-breakdown').hidden = true;
+                const chartEmptyState = document.getElementById('expense-chart-empty');
+                chartEmptyState.textContent = 'Could not load expense data.';
+                chartEmptyState.hidden = false;
                 const categories = document.getElementById('categories');
                 categories.replaceChildren();
                 const message = document.createElement('p');

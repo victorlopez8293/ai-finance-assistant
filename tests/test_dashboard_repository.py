@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 import app.main as main
 from app.auth import AuthenticatedUser
@@ -21,6 +22,8 @@ from app.supabase_client import (
     SupabaseNotConfiguredError,
     SupabaseReadError,
     get_supabase_recent_transactions,
+    reset_supabase_transaction_category,
+    update_supabase_transaction_category,
 )
 
 
@@ -38,9 +41,14 @@ class RecentTransactionsQuery:
         self.row_limit = None
         self.date_filters = []
         self.range_calls = []
+        self.update_payload = None
 
     def select(self, fields):
         self.selected_fields = fields
+        return self
+
+    def update(self, payload):
+        self.update_payload = payload
         return self
 
     def eq(self, field, value):
@@ -95,9 +103,13 @@ class DashboardRepositoryTests(unittest.TestCase):
         query = RecentTransactionsQuery(
             rows=[
                 {
+                    "plaid_transaction_id": "plaid-txn-1",
+                    "item_id": "item-1",
                     "merchant": "Market",
                     "amount": Decimal("12.34"),
                     "transaction_date": "2026-12-10",
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": "TRAVEL",
                 }
             ]
         )
@@ -118,7 +130,8 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(client.table_name, "transactions")
         self.assertEqual(
             query.selected_fields,
-            "merchant,amount,transaction_date,"
+            "plaid_transaction_id,item_id,merchant,amount,"
+            "transaction_date,category,custom_category,"
             "plaid_items!transactions_item_owner_fk!inner(environment)",
         )
         self.assertEqual(
@@ -130,7 +143,20 @@ class DashboardRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(query.ordering, [("transaction_date", True)])
         self.assertEqual(query.row_limit, 10)
-        self.assertEqual(result, [("Market", 12.34, "2026-12-10")])
+        self.assertEqual(
+            result,
+            [
+                (
+                    "plaid-txn-1",
+                    "item-1",
+                    "Market",
+                    12.34,
+                    "2026-12-10",
+                    "FOOD_AND_DRINK",
+                    "TRAVEL",
+                )
+            ],
+        )
 
     def test_repository_returns_supabase_rows_without_sqlite_fallback(self):
         supabase_rows = [("Supabase merchant", 8.25, "2026-12-11")]
@@ -216,8 +242,23 @@ class DashboardRepositoryTests(unittest.TestCase):
             "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
             "sqlite",
         ), patch(
-            "app.dashboard_repository.get_sqlite_dashboard_data",
-            return_value=[("FOOD", 2.0)],
+            "app.dashboard_repository._get_sqlite_dashboard_data",
+            return_value={
+                "income": 0.0,
+                "expenses": 2.0,
+                "refunds": 0.0,
+                "net_cash_flow": -2.0,
+                "categories": [
+                    {
+                        "category": "FOOD",
+                        "income": 0.0,
+                        "expenses": 2.0,
+                        "refunds": 0.0,
+                        "net": 2.0,
+                        "net_cash_flow": -2.0,
+                    }
+                ],
+            },
         ), patch(
             "app.dashboard_repository.get_sqlite_recent_transactions",
             return_value=[("Market", 2.0, "2026-12-01")],
@@ -238,7 +279,22 @@ class DashboardRepositoryTests(unittest.TestCase):
         ) as supabase_months:
             self.assertEqual(
                 get_dashboard_data(USER, "2026-12"),
-                [("FOOD", 2.0)],
+                {
+                    "income": 0.0,
+                    "expenses": 2.0,
+                    "refunds": 0.0,
+                    "net_cash_flow": -2.0,
+                    "categories": [
+                        {
+                            "category": "FOOD",
+                            "income": 0.0,
+                            "expenses": 2.0,
+                            "refunds": 0.0,
+                            "net": 2.0,
+                            "net_cash_flow": -2.0,
+                        }
+                    ],
+                },
             )
             self.assertEqual(
                 get_recent_transactions(USER),
@@ -275,7 +331,33 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "2026-12",
             )
 
-        self.assertEqual(result, [("FOOD", 20.0), ("TRAVEL", 5.0)])
+        self.assertEqual(
+            result,
+            {
+                "income": 0.0,
+                "expenses": 25.0,
+                "refunds": 0.0,
+                "net_cash_flow": -25.0,
+                "categories": [
+                    {
+                        "category": "FOOD",
+                        "income": 0.0,
+                        "expenses": 20.0,
+                        "refunds": 0.0,
+                        "net": 20.0,
+                        "net_cash_flow": -20.0,
+                    },
+                    {
+                        "category": "TRAVEL",
+                        "income": 0.0,
+                        "expenses": 5.0,
+                        "refunds": 0.0,
+                        "net": 5.0,
+                        "net_cash_flow": -5.0,
+                    },
+                ],
+            },
+        )
         self.assertEqual(
             query.filters,
             [
@@ -291,6 +373,131 @@ class DashboardRepositoryTests(unittest.TestCase):
             ],
         )
 
+    def test_cash_flow_separates_income_refunds_and_excludes_transfers(self):
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "INCOME",
+                    "custom_category": None,
+                    "amount": Decimal("-250.00"),
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "amount": Decimal("20.00"),
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "amount": Decimal("-5.00"),
+                },
+                {
+                    "category": "TRANSFER_OUT",
+                    "custom_category": None,
+                    "amount": Decimal("100.00"),
+                },
+                {
+                    "category": "TRANSFER_IN",
+                    "custom_category": None,
+                    "amount": Decimal("-100.00"),
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            result = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        self.assertEqual(
+            result,
+            {
+                "income": 250.0,
+                "expenses": 20.0,
+                "refunds": 5.0,
+                "net_cash_flow": 235.0,
+                "categories": [
+                    {
+                        "category": "FOOD_AND_DRINK",
+                        "income": 0.0,
+                        "expenses": 20.0,
+                        "refunds": 5.0,
+                        "net": 15.0,
+                        "net_cash_flow": -15.0,
+                    },
+                    {
+                        "category": "INCOME",
+                        "income": 250.0,
+                        "expenses": 0.0,
+                        "refunds": 0.0,
+                        "net": 0.0,
+                        "net_cash_flow": 250.0,
+                    }
+                ],
+            },
+        )
+
+    def test_sqlite_dashboard_uses_same_signed_cash_flow_rules(self):
+        rows = [
+            (-250.0, "INCOME", None),
+            (20.0, "FOOD_AND_DRINK", None),
+            (-5.0, "FOOD_AND_DRINK", None),
+            (100.0, "TRANSFER_OUT", None),
+            (-100.0, "TRANSFER_IN", None),
+        ]
+        with patch(
+            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
+            "sqlite",
+        ), patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV",
+            "sandbox",
+        ), patch(
+            "app.dashboard_repository.get_sqlite_dashboard_transactions",
+            return_value=rows,
+        ) as sqlite_read, patch(
+            "app.dashboard_repository.get_supabase_dashboard_data"
+        ) as supabase_read:
+            result = get_dashboard_data(USER, "2026-12")
+
+        self.assertEqual(
+            result,
+            {
+                "income": 250.0,
+                "expenses": 20.0,
+                "refunds": 5.0,
+                "net_cash_flow": 235.0,
+                "categories": [
+                    {
+                        "category": "FOOD_AND_DRINK",
+                        "income": 0.0,
+                        "expenses": 20.0,
+                        "refunds": 5.0,
+                        "net": 15.0,
+                        "net_cash_flow": -15.0,
+                    },
+                    {
+                        "category": "INCOME",
+                        "income": 250.0,
+                        "expenses": 0.0,
+                        "refunds": 0.0,
+                        "net": 0.0,
+                        "net_cash_flow": 250.0,
+                    }
+                ],
+            },
+        )
+        sqlite_read.assert_called_once_with(
+            month="2026-12",
+            environment="sandbox",
+        )
+        supabase_read.assert_not_called()
+
     def test_invalid_month_returns_empty_supabase_totals(self):
         query = RecentTransactionsQuery()
         client = RecentTransactionsClient(query)
@@ -305,7 +512,16 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "2026-13",
             )
 
-        self.assertEqual(result, [])
+        self.assertEqual(
+            result,
+            {
+                "income": 0.0,
+                "expenses": 0.0,
+                "refunds": 0.0,
+                "net_cash_flow": 0.0,
+                "categories": [],
+            },
+        )
         self.assertEqual(query.range_calls, [])
 
     def test_category_transactions_filter_and_order_rows(self):
@@ -315,6 +531,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "merchant": "Market",
                     "amount": Decimal("12.34"),
                     "transaction_date": "2026-12-10",
+                    "category": "FOOD",
+                    "custom_category": None,
                 }
             ]
         )
@@ -337,12 +555,134 @@ class DashboardRepositoryTests(unittest.TestCase):
             [
                 ("user_id", USER_ID),
                 ("plaid_items.environment", "sandbox"),
-                ("category", "FOOD"),
             ],
         )
         self.assertEqual(
             query.ordering,
             [("transaction_date", True), ("id", False)],
+        )
+
+    def test_supabase_dashboard_and_category_reads_apply_overrides(self):
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": "TRAVEL",
+                    "amount": Decimal("12.34"),
+                    "merchant": "Airline",
+                    "transaction_date": "2026-12-10",
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "amount": Decimal("7.66"),
+                    "merchant": "Market",
+                    "transaction_date": "2026-12-09",
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+            travel_transactions = get_supabase_transactions_by_category(
+                USER_ID,
+                USER.access_token,
+                "TRAVEL",
+                "2026-12",
+            )
+
+        self.assertEqual(
+            dashboard,
+            {
+                "income": 0.0,
+                "expenses": 20.0,
+                "refunds": 0.0,
+                "net_cash_flow": -20.0,
+                "categories": [
+                    {
+                        "category": "FOOD_AND_DRINK",
+                        "income": 0.0,
+                        "expenses": 7.66,
+                        "refunds": 0.0,
+                        "net": 7.66,
+                        "net_cash_flow": -7.66,
+                    },
+                    {
+                        "category": "TRAVEL",
+                        "income": 0.0,
+                        "expenses": 12.34,
+                        "refunds": 0.0,
+                        "net": 12.34,
+                        "net_cash_flow": -12.34,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(
+            travel_transactions,
+            [("Airline", 12.34, "2026-12-10")],
+        )
+
+    def test_supabase_category_update_is_user_and_item_scoped(self):
+        query = RecentTransactionsQuery(rows=[{"id": "transaction-row-id"}])
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.supabase_client.get_supabase_user_client",
+            return_value=client,
+        ):
+            updated = update_supabase_transaction_category(
+                USER_ID,
+                USER.access_token,
+                "plaid-txn-1",
+                "item-1",
+                "TRAVEL",
+            )
+
+        self.assertTrue(updated)
+        self.assertEqual(query.update_payload, {"custom_category": "TRAVEL"})
+        self.assertEqual(query.selected_fields, "id")
+        self.assertEqual(
+            query.filters,
+            [
+                ("user_id", USER_ID),
+                ("item_id", "item-1"),
+                ("plaid_transaction_id", "plaid-txn-1"),
+            ],
+        )
+
+    def test_supabase_category_reset_clears_only_the_override(self):
+        query = RecentTransactionsQuery(rows=[{"id": "transaction-row-id"}])
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.supabase_client.get_supabase_user_client",
+            return_value=client,
+        ):
+            reset = reset_supabase_transaction_category(
+                USER_ID,
+                USER.access_token,
+                "plaid-txn-1",
+                "item-1",
+            )
+
+        self.assertTrue(reset)
+        self.assertEqual(query.update_payload, {"custom_category": None})
+        self.assertEqual(
+            query.filters,
+            [
+                ("user_id", USER_ID),
+                ("item_id", "item-1"),
+                ("plaid_transaction_id", "plaid-txn-1"),
+            ],
         )
 
     def test_available_months_are_distinct_and_descending(self):
@@ -405,7 +745,25 @@ class DashboardRepositoryTests(unittest.TestCase):
                 USER.access_token,
             )
 
-        self.assertEqual(result, [("FOOD", 12.34)])
+        self.assertEqual(
+            result,
+            {
+                "income": 0.0,
+                "expenses": 12.34,
+                "refunds": 0.0,
+                "net_cash_flow": -12.34,
+                "categories": [
+                    {
+                        "category": "FOOD",
+                        "income": 0.0,
+                        "expenses": 12.34,
+                        "refunds": 0.0,
+                        "net": 12.34,
+                        "net_cash_flow": -12.34,
+                    }
+                ],
+            },
+        )
         self.assertEqual(
             query.filters,
             [
@@ -416,21 +774,108 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(query.range_calls, [(0, 999)])
 
     def test_recent_transactions_route_preserves_response_shape(self):
-        rows = [("Market", 12.34, "2026-12-10")]
+        rows = [
+            (
+                "plaid-txn-1",
+                "item-1",
+                "Market",
+                12.34,
+                "2026-12-10",
+                "FOOD_AND_DRINK",
+                "TRAVEL",
+            )
+        ]
         with patch.object(main, "get_recent_transactions", return_value=rows):
             result = main.recent_transactions(USER)
 
         self.assertEqual(
             result,
-            [{"merchant": "Market", "amount": 12.34, "date": "2026-12-10"}],
+            [
+                {
+                    "id": "plaid-txn-1",
+                    "item_id": "item-1",
+                    "merchant": "Market",
+                    "amount": 12.34,
+                    "date": "2026-12-10",
+                    "plaid_category": "FOOD_AND_DRINK",
+                    "custom_category": "TRAVEL",
+                    "category": "TRAVEL",
+                }
+            ],
         )
-        self.assertEqual(set(result[0]), {"merchant", "amount", "date"})
+        self.assertEqual(
+            result[0]["category"],
+            result[0]["custom_category"],
+        )
+
+    def test_category_override_routes_validate_set_and_reset(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
+        try:
+            with patch.object(main, "DASHBOARD_DATA_SOURCE", "sqlite"), patch.object(
+                main,
+                "DASHBOARD_PLAID_ENV",
+                "sandbox",
+            ), patch.object(
+                main,
+                "update_transaction_category",
+                return_value=True,
+            ) as update_override, patch.object(
+                main,
+                "reset_transaction_category",
+                return_value=True,
+            ) as reset_override:
+                updated = client.patch(
+                    "/transactions/plaid-txn-1/category?item_id=item-1",
+                    json={"category": "TRAVEL"},
+                )
+                invalid = client.patch(
+                    "/transactions/plaid-txn-1/category?item_id=item-1",
+                    json={"category": "MADE_UP"},
+                )
+                reset = client.delete(
+                    "/transactions/plaid-txn-1/category?item_id=item-1",
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
+
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["custom_category"], "TRAVEL")
+        update_override.assert_called_once_with(
+            "plaid-txn-1",
+            "item-1",
+            "TRAVEL",
+            environment="sandbox",
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(reset.status_code, 200)
+        self.assertIsNone(reset.json()["custom_category"])
+        reset_override.assert_called_once_with(
+            "plaid-txn-1",
+            "item-1",
+            environment="sandbox",
+        )
 
     def test_dashboard_and_category_routes_preserve_response_shapes(self):
         with patch.object(
             main,
             "get_dashboard_data",
-            return_value=[("FOOD", 12.345)],
+            return_value={
+                "income": 50.0,
+                "expenses": 12.34,
+                "refunds": 2.0,
+                "net_cash_flow": 39.66,
+                "categories": [
+                    {
+                        "category": "FOOD",
+                        "income": 50.0,
+                        "expenses": 12.34,
+                        "refunds": 2.0,
+                        "net": 10.34,
+                        "net_cash_flow": 39.66,
+                    }
+                ],
+            },
         ), patch.object(
             main,
             "get_transactions_by_category",
@@ -438,7 +883,22 @@ class DashboardRepositoryTests(unittest.TestCase):
         ):
             self.assertEqual(
                 main.dashboard_data("2026-12", USER),
-                [{"category": "FOOD", "amount": 12.35}],
+                {
+                    "income": 50.0,
+                    "expenses": 12.34,
+                    "refunds": 2.0,
+                    "net_cash_flow": 39.66,
+                    "categories": [
+                        {
+                            "category": "FOOD",
+                            "income": 50.0,
+                            "expenses": 12.34,
+                            "refunds": 2.0,
+                            "net": 10.34,
+                            "net_cash_flow": 39.66,
+                        }
+                    ],
+                },
             )
             self.assertEqual(
                 main.category_transactions("FOOD", "2026-12", USER),

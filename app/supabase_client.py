@@ -200,7 +200,8 @@ def get_supabase_recent_transactions(user_id, access_token):
         response = (
             client.table("transactions")
             .select(
-                "merchant,amount,transaction_date,"
+                "plaid_transaction_id,item_id,merchant,amount,"
+                "transaction_date,category,custom_category,"
                 "plaid_items!transactions_item_owner_fk!inner(environment)"
             )
             .eq("user_id", user_id)
@@ -216,12 +217,65 @@ def get_supabase_recent_transactions(user_id, access_token):
 
     return [
         (
+            transaction.get("plaid_transaction_id"),
+            transaction.get("item_id"),
             transaction.get("merchant"),
             float(transaction["amount"]),
             transaction.get("transaction_date"),
+            transaction.get("category"),
+            transaction.get("custom_category"),
         )
         for transaction in response.data
     ]
+
+
+def update_supabase_transaction_category(
+    user_id,
+    access_token,
+    transaction_id,
+    item_id,
+    category,
+):
+    client = get_supabase_user_client(access_token)
+    try:
+        response = (
+            client.table("transactions")
+            .update({"custom_category": category})
+            .eq("user_id", user_id)
+            .eq("item_id", item_id)
+            .eq("plaid_transaction_id", transaction_id)
+            .select("id")
+            .execute()
+        )
+    except (APIError, HttpxError, TimeoutError) as error:
+        raise SupabaseWriteError(
+            "Supabase transaction category update failed."
+        ) from error
+    return bool(response.data)
+
+
+def reset_supabase_transaction_category(
+    user_id,
+    access_token,
+    transaction_id,
+    item_id,
+):
+    client = get_supabase_user_client(access_token)
+    try:
+        response = (
+            client.table("transactions")
+            .update({"custom_category": None})
+            .eq("user_id", user_id)
+            .eq("item_id", item_id)
+            .eq("plaid_transaction_id", transaction_id)
+            .select("id")
+            .execute()
+        )
+    except (APIError, HttpxError, TimeoutError) as error:
+        raise SupabaseWriteError(
+            "Supabase transaction category reset failed."
+        ) from error
+    return bool(response.data)
 
 
 def check_supabase_connection():

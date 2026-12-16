@@ -6,6 +6,8 @@ from typing import Optional
 from app.database import (
     create_tables,
     save_transaction,
+    reset_transaction_category,
+    update_transaction_category,
 )
 
 from app.dashboard_repository import (
@@ -31,7 +33,13 @@ from app.plaid_item_store import (
     store_plaid_item,
 )
 from app.plaid_service import get_plaid_status
-from app.settings import PLAID_ENV, SUPABASE_ANON_KEY, SUPABASE_URL
+from app.settings import (
+    DASHBOARD_DATA_SOURCE,
+    DASHBOARD_PLAID_ENV,
+    PLAID_ENV,
+    SUPABASE_ANON_KEY,
+    SUPABASE_URL,
+)
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseNotConfiguredError,
@@ -39,6 +47,8 @@ from app.supabase_client import (
     check_supabase_connection,
     upsert_supabase_account,
     upsert_supabase_transaction,
+    reset_supabase_transaction_category,
+    update_supabase_transaction_category,
 )
 
 from app.plaid_client import (
@@ -52,6 +62,26 @@ from app.plaid_client import (
 app = FastAPI()
 
 create_tables()
+
+TRANSACTION_CATEGORIES = (
+    "BANK_FEES",
+    "ENTERTAINMENT",
+    "FOOD_AND_DRINK",
+    "GENERAL_MERCHANDISE",
+    "GENERAL_SERVICES",
+    "GOVERNMENT_AND_NON_PROFIT",
+    "HOME_IMPROVEMENT",
+    "INCOME",
+    "LOAN_PAYMENTS",
+    "MEDICAL",
+    "PERSONAL_CARE",
+    "RENT_AND_UTILITIES",
+    "TRANSPORTATION",
+    "TRAVEL",
+    "TRANSFER_IN",
+    "TRANSFER_OUT",
+    "Unknown",
+)
 
 
 def _call_plaid(operation, *args):
@@ -399,19 +429,7 @@ def dashboard_data(
     month: Optional[str] = None,
     user: AuthenticatedUser = Depends(get_dashboard_user),
 ):
-
-    results = _read_dashboard_data(get_dashboard_data, user, month)
-
-    data = []
-
-    for category, amount in results:
-
-        data.append({
-            "category": category,
-            "amount": round(amount, 2)
-        })
-
-    return data
+    return _read_dashboard_data(get_dashboard_data, user, month)
 
 
 @app.get("/recent-transactions")
@@ -423,15 +441,148 @@ def recent_transactions(
 
     data = []
 
-    for merchant, amount, date in results:
+    for (
+        transaction_id,
+        item_id,
+        merchant,
+        amount,
+        date,
+        plaid_category,
+        custom_category,
+    ) in results:
 
         data.append({
+            "id": transaction_id,
+            "item_id": item_id,
             "merchant": merchant,
             "amount": amount,
-            "date": date
+            "date": date,
+            "plaid_category": plaid_category,
+            "custom_category": custom_category,
+            "category": custom_category or plaid_category,
         })
 
     return data
+
+
+@app.get("/transaction-categories")
+def transaction_categories(
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
+    return list(TRANSACTION_CATEGORIES)
+
+
+@app.patch("/transactions/{transaction_id}/category")
+async def set_transaction_category(
+    transaction_id: str,
+    request: Request,
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
+    try:
+        data = await request.json()
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="A category selection is required.",
+        ) from error
+
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="A category selection is required.",
+        )
+    category = data.get("category")
+    if category not in TRANSACTION_CATEGORIES:
+        raise HTTPException(
+            status_code=422,
+            detail="Select a category from the predefined list.",
+        )
+
+    if DASHBOARD_DATA_SOURCE == "sqlite":
+        if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+            raise HTTPException(
+                status_code=503,
+                detail="The dashboard environment is not supported.",
+            )
+        updated = update_transaction_category(
+            transaction_id,
+            item_id,
+            category,
+            environment=DASHBOARD_PLAID_ENV,
+        )
+    elif DASHBOARD_DATA_SOURCE == "supabase":
+        try:
+            updated = update_supabase_transaction_category(
+                user.user_id,
+                user.access_token,
+                transaction_id,
+                item_id,
+                category,
+            )
+        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail="The transaction category could not be updated.",
+            ) from error
+    else:
+        raise HTTPException(
+            status_code=503,
+            detail="DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'.",
+        )
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    return {
+        "transaction_id": transaction_id,
+        "category": category,
+        "custom_category": category,
+    }
+
+
+@app.delete("/transactions/{transaction_id}/category")
+def reset_transaction_category_override(
+    transaction_id: str,
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
+    if DASHBOARD_DATA_SOURCE == "sqlite":
+        if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+            raise HTTPException(
+                status_code=503,
+                detail="The dashboard environment is not supported.",
+            )
+        updated = reset_transaction_category(
+            transaction_id,
+            item_id,
+            environment=DASHBOARD_PLAID_ENV,
+        )
+    elif DASHBOARD_DATA_SOURCE == "supabase":
+        try:
+            updated = reset_supabase_transaction_category(
+                user.user_id,
+                user.access_token,
+                transaction_id,
+                item_id,
+            )
+        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail="The transaction category could not be reset.",
+            ) from error
+    else:
+        raise HTTPException(
+            status_code=503,
+            detail="DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'.",
+        )
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    return {
+        "transaction_id": transaction_id,
+        "category": None,
+        "custom_category": None,
+    }
 
 
 @app.get("/category-transactions/{category}")

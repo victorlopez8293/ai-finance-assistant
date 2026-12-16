@@ -1,12 +1,13 @@
 import logging
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 
 from httpx import HTTPError as HttpxError
 from postgrest.exceptions import APIError
 
 from app.database import (
     get_available_months as get_sqlite_available_months,
-    get_dashboard_data as get_sqlite_dashboard_data,
+    get_dashboard_transactions as get_sqlite_dashboard_transactions,
     get_recent_transactions as get_sqlite_recent_transactions,
     get_transactions_by_category as get_sqlite_transactions_by_category,
 )
@@ -22,10 +23,86 @@ from app.supabase_client import (
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 1000
+_CENT = Decimal("0.01")
+_TRANSFER_CATEGORIES = {"TRANSFER_IN", "TRANSFER_OUT"}
 
 
 class DashboardReadError(Exception):
     pass
+
+
+def _rounded_amount(amount):
+    return float(amount.quantize(_CENT, rounding=ROUND_HALF_UP))
+
+
+def _summarize_finances(rows):
+    income = Decimal("0")
+    expenses = Decimal("0")
+    refunds = Decimal("0")
+    categories = {}
+
+    for row in rows:
+        if isinstance(row, dict):
+            amount = row.get("amount")
+            plaid_category = row.get("category")
+            custom_category = row.get("custom_category")
+        else:
+            amount, plaid_category, custom_category = row
+
+        if amount is None:
+            continue
+
+        amount = Decimal(str(amount))
+        category = custom_category or plaid_category or "Unknown"
+        if category in _TRANSFER_CATEGORIES or amount == 0:
+            continue
+
+        category_totals = categories.setdefault(
+            category,
+            {
+                "income": Decimal("0"),
+                "expenses": Decimal("0"),
+                "refunds": Decimal("0"),
+            },
+        )
+        if amount < 0:
+            inflow = -amount
+            if category == "INCOME":
+                income += inflow
+                category_totals["income"] += inflow
+            else:
+                refunds += inflow
+                category_totals["refunds"] += inflow
+        else:
+            expenses += amount
+            category_totals["expenses"] += amount
+
+    category_results = []
+    for category, amounts in sorted(categories.items()):
+        category_income = amounts["income"]
+        category_expenses = amounts["expenses"]
+        category_refunds = amounts["refunds"]
+        category_results.append(
+            {
+                "category": category,
+                "income": _rounded_amount(category_income),
+                "expenses": _rounded_amount(category_expenses),
+                "refunds": _rounded_amount(category_refunds),
+                "net": _rounded_amount(category_expenses - category_refunds),
+                "net_cash_flow": _rounded_amount(
+                    category_income + category_refunds - category_expenses
+                ),
+            }
+        )
+
+    net_cash_flow = income + refunds - expenses
+    return {
+        "income": _rounded_amount(income),
+        "expenses": _rounded_amount(expenses),
+        "refunds": _rounded_amount(refunds),
+        "net_cash_flow": _rounded_amount(net_cash_flow),
+        "categories": category_results,
+    }
 
 
 def _month_bounds(month):
@@ -62,7 +139,6 @@ def _fetch_supabase_transactions(
     access_token,
     fields,
     month=None,
-    category=None,
     order_by_date=False,
     environment=None,
 ):
@@ -86,9 +162,6 @@ def _fetch_supabase_transactions(
         .eq("user_id", user_id)
         .eq("plaid_items.environment", environment)
     )
-
-    if category is not None:
-        query = query.eq("category", category)
 
     if month is not None:
         bounds = _month_bounds(month)
@@ -128,21 +201,10 @@ def get_supabase_dashboard_data(user_id, access_token, month=None):
     rows = _fetch_supabase_transactions(
         user_id,
         access_token,
-        "category,amount",
+        "category,custom_category,amount",
         month=month,
     )
-    totals = {}
-    for row in rows:
-        category = row.get("category")
-        amount = row.get("amount")
-        if amount is None:
-            continue
-        totals[category] = totals.get(category, 0.0) + float(amount)
-
-    return sorted(
-        totals.items(),
-        key=lambda item: (item[0] is not None, item[0] or ""),
-    )
+    return _summarize_finances(rows)
 
 
 def get_supabase_transactions_by_category(
@@ -154,9 +216,8 @@ def get_supabase_transactions_by_category(
     rows = _fetch_supabase_transactions(
         user_id,
         access_token,
-        "merchant,amount,transaction_date",
+        "merchant,amount,transaction_date,category,custom_category",
         month=month,
-        category=category,
         order_by_date=True,
     )
     return [
@@ -166,6 +227,7 @@ def get_supabase_transactions_by_category(
             row.get("transaction_date"),
         )
         for row in rows
+        if (row.get("custom_category") or row.get("category")) == category
     ]
 
 
@@ -212,9 +274,18 @@ def _read(sqlite_operation, supabase_operation, user, *args):
     )
 
 
+def _get_sqlite_dashboard_data(month=None, environment=None):
+    return _summarize_finances(
+        get_sqlite_dashboard_transactions(
+            month=month,
+            environment=environment or _dashboard_environment(),
+        )
+    )
+
+
 def get_dashboard_data(user: AuthenticatedUser, month=None):
     return _read(
-        get_sqlite_dashboard_data,
+        _get_sqlite_dashboard_data,
         get_supabase_dashboard_data,
         user,
         month,

@@ -12,6 +12,7 @@ from plaid.model.transactions_sync_request import TransactionsSyncRequest
 from plaid.model.item_get_request import ItemGetRequest
 from plaid.model.item_remove_request import ItemRemoveRequest
 from plaid.model.institutions_get_by_id_request import InstitutionsGetByIdRequest
+from plaid.model.institutions_get_by_id_request_options import InstitutionsGetByIdRequestOptions
 
 from app.settings import (
     PLAID_DEVELOPMENT_CLIENT_ID,
@@ -138,6 +139,21 @@ def get_item_metadata(access_token, environment="sandbox"):
         "institution_id": institution_id,
         "institution_name": institution.get("name"),
     }
+
+
+@lru_cache(maxsize=256)
+def get_institution_logo(institution_id, environment="sandbox"):
+    response = get_plaid_client(environment).institutions_get_by_id(
+        InstitutionsGetByIdRequest(
+            institution_id=institution_id,
+            country_codes=[CountryCode("US")],
+            options=InstitutionsGetByIdRequestOptions(
+                include_optional_metadata=True,
+            ),
+        ),
+        _request_timeout=3,
+    ).to_dict()
+    return (response.get("institution") or {}).get("logo")
 
 
 def remove_item(access_token, environment="sandbox"):

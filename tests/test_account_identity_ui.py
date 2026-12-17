@@ -1,0 +1,215 @@
+"""Install Playwright and Chromium (or use Edge on Windows) to run these tests."""
+
+import json
+import os
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+try:
+    from playwright.sync_api import sync_playwright
+except ModuleNotFoundError as error:
+    if error.name != "playwright":
+        raise
+    sync_playwright = None
+
+
+ITEM_IDS = (
+    "00000000-0000-0000-0000-111111111111",
+    "00000000-0000-0000-0000-222222222222",
+)
+PRODUCTION_ITEM_ID = "00000000-0000-0000-0000-333333333333"
+HTML_PATH = Path(__file__).resolve().parents[1] / "app" / "templates" / "index.html"
+
+
+@unittest.skipUnless(sync_playwright, "Playwright is required for browser tests")
+class AccountIdentityBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.playwright = sync_playwright().start()
+        cls.addClassCleanup(cls.playwright.stop)
+        edge = (
+            Path(os.environ.get("PROGRAMFILES(X86)", ""))
+            / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        )
+        options = {"headless": True, "args": ["--disable-background-networking"]}
+        if os.name == "nt" and edge.is_file():
+            options["executable_path"] = str(edge)
+        cls.browser = cls.playwright.chromium.launch(**options)
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.items = [
+            {
+                "item_id": item_id,
+                "institution_name": "Institution",
+                "environment": "sandbox",
+                "status": "reauth_required",
+                "account_count": 1,
+                "can_archive_locally": True,
+                "accounts": [
+                    {"id": item_id, "mask": "0000", "subtype": "checking"}
+                ],
+            }
+            for item_id in ITEM_IDS
+        ]
+        self.items.append({
+            "item_id": PRODUCTION_ITEM_ID,
+            "institution_name": "Test Bank",
+            "environment": "production",
+            "status": "active",
+            "account_count": 1,
+            "accounts": [{"id": "production-account", "mask": "1234", "subtype": "checking"}],
+        })
+        self.mutations = []
+        self.unexpected_requests = []
+        self.context = self.browser.new_context(service_workers="block")
+        self.page = self.context.new_page()
+        self.page.route("**/*", self._route)
+
+    def tearDown(self):
+        self.context.close()
+        self.assertEqual(self.unexpected_requests, [])
+
+    def _route(self, route):
+        request = route.request
+        url = urlsplit(request.url)
+        if url.hostname == "ollidash.test" and url.path == "/":
+            route.fulfill(content_type="text/html", body=HTML_PATH.read_text(encoding="utf-8"))
+            return
+        if url.hostname == "esm.sh":
+            route.fulfill(
+                content_type="application/javascript",
+                headers={"access-control-allow-origin": "*"},
+                body=(
+                    "export function createClient() { return { auth: { "
+                    "onAuthStateChange() {}, async getSession() { return { data: "
+                    "{ session: { access_token: 'fixture', user: { id: 'fixture-user' } } } }; } "
+                    "} }; }"
+                ),
+            )
+            return
+        if url.hostname != "ollidash.test":
+            route.fulfill(content_type="application/javascript", body="")
+            return
+
+        if url.path == "/auth-config":
+            data = {"supabase_url": "http://fixture.invalid", "anon_key": "fixture"}
+        elif url.path == "/auth/status":
+            data = {"authenticated": True}
+        elif url.path == "/plaid-items":
+            data = self.items
+        elif url.path in {"/months", "/recent-transactions", "/transaction-categories"}:
+            data = []
+        elif url.path == "/dashboard-data":
+            data = {
+                "income": 0, "expenses": 0, "refunds": 0, "net_cash_flow": 0,
+                "categories": [],
+            }
+        elif request.method in {"POST", "DELETE"} and url.path.startswith("/plaid-items/"):
+            self.mutations.append((request.method, url.path, request.post_data_json))
+            item_id = url.path.split("/")[2]
+            item = next(item for item in self.items if item["item_id"] == item_id)
+            item["status"] = (
+                "archived_local_only" if url.path.endswith("/archive-local") else "disconnected"
+            )
+            item["account_count"] = 0
+            data = {"status": item["status"], "plaid_revocation_verified": False}
+        else:
+            self.unexpected_requests.append((request.method, url.path))
+            route.fulfill(status=404, content_type="application/json", body="{}")
+            return
+        route.fulfill(content_type="application/json", body=json.dumps(data))
+
+    def _open_dashboard(self):
+        self.page.goto("http://ollidash.test/", wait_until="domcontentloaded")
+        self.page.locator(f'[data-item-id="{ITEM_IDS[0]}"]').wait_for()
+
+    def _open_item(self, item_id):
+        self.page.locator(f'[data-item-id="{item_id}"]').click()
+        return self.page.locator("#account-dialog")
+
+    def _respond_to_confirmation(self, action, accept):
+        messages = []
+
+        def respond(dialog):
+            messages.append(dialog.message)
+            if accept:
+                dialog.accept()
+            else:
+                dialog.dismiss()
+
+        self.page.once("dialog", respond)
+        self.page.get_by_role("button", name=f"{action} for Institution").click()
+        self.assertEqual(len(messages), 1)
+        return messages[0]
+
+    def test_archive_identifies_and_targets_each_duplicate_looking_item(self):
+        self._open_dashboard()
+        for item_id in ITEM_IDS:
+            with self.subTest(item_id=item_id):
+                tile = self.page.locator(f'[data-item-id="{item_id}"]')
+                self.assertIn(item_id[-8:], tile.get_attribute("aria-label"))
+                dialog = self._open_item(item_id)
+                self.assertEqual(dialog.locator("#account-dialog-title").inner_text(), "Institution")
+                self.assertIn("0000", dialog.locator("#account-dialog-detail").inner_text())
+                self.assertEqual(
+                    dialog.locator("#account-dialog-status").inner_text(),
+                    "Reconnect needed · Sandbox",
+                )
+                self.assertIn(item_id[-8:], dialog.locator("#account-dialog-item-id").inner_text())
+                before = len(self.mutations)
+                message = self._respond_to_confirmation("Archive locally", False)
+                self.assertIn(item_id, message)
+                self.assertIn("Sandbox", message)
+                self.assertIn("does not revoke or verify Plaid access", message)
+                self.assertEqual(len(self.mutations), before)
+                self._respond_to_confirmation("Archive locally", True)
+                dialog.wait_for(state="hidden")
+                self.assertEqual(len(self.mutations), before + 1)
+                self.assertEqual(
+                    self.mutations[-1],
+                    ("POST", f"/plaid-items/{item_id}/archive-local", {"confirm_local_only": True}),
+                )
+
+        dialog = self._open_item(PRODUCTION_ITEM_ID)
+        self.assertEqual(dialog.locator("#account-dialog-title").inner_text(), "Test Bank")
+        self.assertIn("1234", dialog.locator("#account-dialog-detail").inner_text())
+        self.assertEqual(dialog.locator("#account-dialog-status").inner_text(), "Connected · Production")
+        self.assertIn(PRODUCTION_ITEM_ID[-8:], dialog.locator("#account-dialog-item-id").inner_text())
+
+    def test_disconnect_identifies_and_targets_each_duplicate_looking_item(self):
+        for item in self.items[:2]:
+            item["status"] = "active"
+            item["can_archive_locally"] = False
+        self._open_dashboard()
+        for item_id in ITEM_IDS:
+            with self.subTest(item_id=item_id):
+                dialog = self._open_item(item_id)
+                before = len(self.mutations)
+                message = self._respond_to_confirmation("Disconnect", False)
+                self.assertEqual(len(self.mutations), before)
+                self.assertIn(item_id, message)
+                message = self._respond_to_confirmation("Disconnect", True)
+                self.assertIn(item_id, message)
+                self.assertIn("Sandbox", message)
+                self.assertIn("Plaid access will be revoked", message)
+                dialog.wait_for(state="hidden")
+                self.assertEqual(len(self.mutations), before + 1)
+                self.assertEqual(
+                    self.mutations[-1], ("DELETE", f"/plaid-items/{item_id}", None)
+                )
+
+    def test_account_details_fit_small_mobile_viewport(self):
+        self.page.set_viewport_size({"width": 320, "height": 700})
+        self._open_dashboard()
+        dialog = self._open_item(ITEM_IDS[0])
+        self.assertIn(ITEM_IDS[0][-8:], dialog.locator("#account-dialog-item-id").inner_text())
+        self.assertTrue(dialog.evaluate("(element) => element.scrollWidth <= element.clientWidth"))
+        self.assertTrue(self.page.evaluate(
+            "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()

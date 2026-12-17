@@ -1,3 +1,5 @@
+import re
+
 from cryptography.fernet import Fernet, InvalidToken
 from httpx import HTTPError as HttpxError
 from postgrest.exceptions import APIError
@@ -132,16 +134,63 @@ def list_plaid_items(user_id, environment=None):
     items = response.data or []
     for item in items:
         account_response = _run_query(
-            "account count",
+            "accounts",
             get_supabase_client()
             .table("accounts")
-            .select("id")
+            .select("id,name,mask,type,subtype,is_active")
             .eq("user_id", user_id)
-            .eq("item_id", item["id"])
-            .eq("is_active", True),
+            .eq("item_id", item["id"]),
         )
-        item["account_count"] = len(account_response.data or [])
+        accounts = account_response.data or []
+        item["account_count"] = sum(
+            bool(account.get("is_active")) for account in accounts
+        )
+        item["accounts"] = [
+            {
+                "id": account["id"],
+                "name": account.get("name"),
+                "mask": (
+                    account["mask"]
+                    if isinstance(account.get("mask"), str)
+                    and re.fullmatch(r"[0-9]{4}", account["mask"])
+                    else None
+                ),
+                "type": account.get("type"),
+                "subtype": account.get("subtype"),
+            }
+            for account in accounts
+            if account.get("is_active")
+            or item.get("status") in {"disconnected", "archived_local_only"}
+        ]
     return items
+
+
+def plaid_item_has_secret(user_id, item_id):
+    response = _run_query(
+        "secret availability",
+        get_supabase_client()
+        .table("plaid_item_secrets")
+        .select("item_id")
+        .eq("user_id", user_id)
+        .eq("item_id", item_id)
+        .limit(1),
+    )
+    return bool(response.data)
+
+
+def archive_plaid_item_without_secret(user_id, item_id):
+    response = _run_query(
+        "local archive",
+        get_supabase_client().rpc(
+            "archive_plaid_item_without_secret",
+            {"p_user_id": user_id, "p_item_id": item_id},
+        ),
+    )
+    if not isinstance(response.data, str) or response.data not in {
+        "archived", "already_archived", "not_found", "token_present", "not_eligible"
+    }:
+        raise PlaidItemStoreError("Supabase returned an invalid local archive result.")
+    return response.data
 
 
 def get_plaid_item(user_id, item_id=None, allowed_statuses=("active",)):

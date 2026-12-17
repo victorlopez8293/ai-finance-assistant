@@ -99,6 +99,48 @@ class RecentTransactionsClient:
 
 
 class DashboardRepositoryTests(unittest.TestCase):
+    def test_dashboard_keeps_disconnected_history_but_excludes_flagged_duplicates(self):
+        class FilteringQuery(RecentTransactionsQuery):
+            def execute(self):
+                rows = self.rows
+                for field, value in self.filters:
+                    if field == "plaid_items.environment":
+                        rows = [
+                            row for row in rows
+                            if row["plaid_items"]["environment"] == value
+                        ]
+                    else:
+                        rows = [row for row in rows if row.get(field) == value]
+                start, end = self.range_calls[-1]
+                return SimpleNamespace(data=rows[start:end + 1])
+
+        query = FilteringQuery(rows=[
+            {
+                "user_id": USER_ID,
+                "plaid_items": {"environment": "production", "status": "disconnected"},
+                "excluded_from_dashboard": False,
+                "category": "FOOD",
+                "amount": Decimal("8.00"),
+            },
+            {
+                "user_id": USER_ID,
+                "plaid_items": {"environment": "production", "status": "disconnected"},
+                "excluded_from_dashboard": True,
+                "category": "FOOD",
+                "amount": Decimal("8.00"),
+            },
+        ])
+        with patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV", "production",
+        ), patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=RecentTransactionsClient(query),
+        ):
+            result = get_supabase_dashboard_data(USER_ID, USER.access_token)
+
+        self.assertEqual(result["expenses"], 8.0)
+        self.assertNotIn(("plaid_items.status", "active"), query.filters)
+
     def test_supabase_read_is_scoped_ordered_and_limited(self):
         query = RecentTransactionsQuery(
             rows=[

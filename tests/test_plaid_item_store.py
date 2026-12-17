@@ -7,10 +7,13 @@ from cryptography.fernet import Fernet
 from app.plaid_item_store import (
     PlaidItemNotFoundError,
     PlaidItemSelectionRequiredError,
+    PlaidItemStoreError,
     PlaidItemStoreNotConfiguredError,
     PlaidItemTokenUnavailableError,
+    archive_plaid_item_without_secret,
     get_plaid_item,
     list_plaid_items,
+    plaid_item_has_secret,
     store_plaid_item,
 )
 
@@ -60,7 +63,7 @@ class FakeRpcQuery:
 
     def execute(self):
         self.client.rpc_call = (self.name, self.params)
-        return SimpleNamespace(data=ITEM_ID)
+        return SimpleNamespace(data=self.client.rpc_response)
 
 
 class FakeSupabaseClient:
@@ -68,6 +71,7 @@ class FakeSupabaseClient:
         self.rows = rows or {}
         self.queries = []
         self.rpc_call = None
+        self.rpc_response = ITEM_ID
 
     def table(self, name):
         return FakeQuery(self, name)
@@ -77,6 +81,51 @@ class FakeSupabaseClient:
 
 
 class PlaidItemStoreTests(unittest.TestCase):
+    def test_secret_check_is_scoped_to_owner_and_item(self):
+        client = FakeSupabaseClient({
+            "plaid_item_secrets": [{"user_id": OTHER_USER_ID, "item_id": ITEM_ID}],
+        })
+        with patch("app.plaid_item_store.get_supabase_client", return_value=client):
+            self.assertFalse(plaid_item_has_secret(USER_ID, ITEM_ID))
+            self.assertTrue(plaid_item_has_secret(OTHER_USER_ID, ITEM_ID))
+        self.assertEqual(
+            client.queries[0],
+            ("plaid_item_secrets", [("user_id", USER_ID), ("item_id", ITEM_ID)]),
+        )
+
+    def test_archive_rpc_is_scoped_and_rejects_invalid_results(self):
+        client = FakeSupabaseClient()
+        client.rpc_response = "archived"
+        with patch("app.plaid_item_store.get_supabase_client", return_value=client):
+            self.assertEqual(archive_plaid_item_without_secret(USER_ID, ITEM_ID), "archived")
+            self.assertEqual(
+                client.rpc_call,
+                (
+                    "archive_plaid_item_without_secret",
+                    {"p_user_id": USER_ID, "p_item_id": ITEM_ID},
+                ),
+            )
+            client.rpc_response = None
+            with self.assertRaises(PlaidItemStoreError):
+                archive_plaid_item_without_secret(USER_ID, ITEM_ID)
+
+    def test_locally_archived_item_retains_inactive_account_identification(self):
+        client = FakeSupabaseClient({
+            "plaid_items": [{
+                "id": ITEM_ID, "user_id": USER_ID, "status": "archived_local_only",
+                "environment": "sandbox",
+            }],
+            "accounts": [{
+                "id": "account", "user_id": USER_ID, "item_id": ITEM_ID,
+                "name": "Checking", "mask": "1234", "type": "depository",
+                "subtype": "checking", "is_active": False,
+            }],
+        })
+        with patch("app.plaid_item_store.get_supabase_client", return_value=client):
+            item = list_plaid_items(USER_ID)[0]
+        self.assertEqual(item["account_count"], 0)
+        self.assertEqual(item["accounts"][0]["mask"], "1234")
+
     def test_store_encrypts_token_and_calls_atomic_rpc(self):
         key = Fernet.generate_key()
         client = FakeSupabaseClient()
@@ -169,7 +218,6 @@ class PlaidItemStoreTests(unittest.TestCase):
                     [
                         ("user_id", USER_ID),
                         ("item_id", ITEM_ID),
-                        ("is_active", True),
                     ],
                 ),
                 (
@@ -295,6 +343,37 @@ class PlaidItemStoreTests(unittest.TestCase):
                 "00000000-0000-0000-0000-000000000004",
             ],
         )
+
+    def test_list_accounts_is_owner_scoped_and_masks_account_numbers(self):
+        disconnected_id = "00000000-0000-0000-0000-000000000004"
+        client = FakeSupabaseClient({
+            "plaid_items": [
+                {"id": ITEM_ID, "user_id": USER_ID, "environment": "production", "status": "active"},
+                {"id": disconnected_id, "user_id": USER_ID, "environment": "production", "status": "disconnected"},
+            ],
+            "accounts": [
+                {"id": "checking", "user_id": USER_ID, "item_id": ITEM_ID,
+                 "name": "Checking", "mask": "1234", "type": "depository",
+                 "subtype": "checking", "is_active": True},
+                {"id": "savings", "user_id": USER_ID, "item_id": ITEM_ID,
+                 "name": "Savings", "mask": "123456789", "type": "depository",
+                 "subtype": "savings", "is_active": True},
+                {"id": "old", "user_id": USER_ID, "item_id": disconnected_id,
+                 "name": "Old", "mask": "9876", "type": "depository",
+                 "subtype": "checking", "is_active": False},
+                {"id": "other", "user_id": OTHER_USER_ID, "item_id": ITEM_ID,
+                 "name": "Other", "mask": "0000", "is_active": True},
+            ],
+        })
+        with patch("app.plaid_item_store.get_supabase_client", return_value=client):
+            items = list_plaid_items(USER_ID)
+
+        self.assertEqual(items[0]["account_count"], 2)
+        self.assertEqual([a["id"] for a in items[0]["accounts"]], ["checking", "savings"])
+        self.assertEqual(items[0]["accounts"][0]["mask"], "1234")
+        self.assertIsNone(items[0]["accounts"][1]["mask"])
+        self.assertEqual(items[1]["account_count"], 0)
+        self.assertEqual(items[1]["accounts"][0]["mask"], "9876")
 
 
 if __name__ == "__main__":

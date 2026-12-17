@@ -214,11 +214,16 @@ class DualWriteTests(unittest.TestCase):
             items_response = client.get("/plaid-items")
             sync_response = client.post(f"/plaid-items/{ITEM_ID}/sync")
             disconnect_response = client.delete(f"/plaid-items/{ITEM_ID}")
+            archive_response = client.post(
+                f"/plaid-items/{ITEM_ID}/archive-local",
+                json={"confirm_local_only": True},
+            )
 
         self.assertEqual(link_response.status_code, 401)
         self.assertEqual(items_response.status_code, 401)
         self.assertEqual(sync_response.status_code, 401)
         self.assertEqual(disconnect_response.status_code, 401)
+        self.assertEqual(archive_response.status_code, 401)
         create_token.assert_not_called()
         list_items.assert_not_called()
         remove_item.assert_not_called()
@@ -241,11 +246,15 @@ class DualWriteTests(unittest.TestCase):
                         "status": "active",
                         "environment": "sandbox",
                         "account_count": 1,
+                        "accounts": [
+                            {"id": ACCOUNT_ID, "name": "Checking", "mask": "1234",
+                             "type": "depository", "subtype": "checking"}
+                        ],
                         "last_successful_sync_at": None,
                         "created_at": "2026-12-14T20:00:00+00:00",
                     }
                 ],
-            ):
+            ), patch.object(main, "get_institution_logo", return_value="logo-data"):
                 response = client.get("/plaid-items")
         finally:
             main.app.dependency_overrides.pop(main.get_current_user, None)
@@ -253,9 +262,157 @@ class DualWriteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["item_id"], ITEM_ID)
         self.assertEqual(response.json()[0]["account_count"], 1)
+        self.assertEqual(response.json()[0]["accounts"][0]["mask"], "1234")
+        self.assertEqual(response.json()[0]["institution_logo"], "logo-data")
         self.assertNotIn("access_token", response.text)
         self.assertNotIn("must-not-be-returned", response.text)
         self.assertNotIn("plaid_item_id", response.json()[0])
+
+    def test_plaid_item_list_uses_fallback_when_logo_lookup_fails(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        item = {
+            "id": ITEM_ID, "institution_id": "ins_test",
+            "institution_name": "Sandbox Bank", "status": "active",
+            "environment": "sandbox", "created_at": "2026-12-14T20:00:00+00:00",
+        }
+        try:
+            with patch.object(main, "list_plaid_items", return_value=[item]), patch.object(
+                main, "get_institution_logo", side_effect=TimeoutError,
+            ), self.assertLogs("app.main", level="WARNING"):
+                response = client.get("/plaid-items")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()[0]["institution_logo"])
+
+    def test_item_list_only_offers_local_archive_for_missing_secret(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        missing_id = "00000000-0000-0000-0000-000000000004"
+        token_id = "00000000-0000-0000-0000-000000000005"
+        items = [
+            {"id": missing_id, "status": "reauth_required"},
+            {"id": token_id, "status": "reauth_required"},
+            {"id": ITEM_ID, "status": "active"},
+        ]
+        for item in items:
+            item.update({
+                "institution_id": "ins_test",
+                "institution_name": "Test Bank",
+                "environment": "sandbox",
+                "created_at": "2026-12-14T20:00:00+00:00",
+            })
+        try:
+            with patch.object(main, "list_plaid_items", return_value=items), patch.object(
+                main, "plaid_item_has_secret",
+                side_effect=lambda user_id, item_id: item_id == token_id,
+            ) as has_secret, patch.object(
+                main, "get_institution_logo", return_value=None,
+            ):
+                response = client.get("/plaid-items")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item["can_archive_locally"] for item in response.json()],
+            [True, False, False],
+        )
+        self.assertEqual(
+            has_secret.call_args_list,
+            [
+                unittest.mock.call(USER_ID, missing_id),
+                unittest.mock.call(USER_ID, token_id),
+            ],
+        )
+
+    def test_local_archive_requires_explicit_boolean_confirmation(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        try:
+            with patch.object(main, "archive_plaid_item_without_secret") as archive:
+                missing = client.post(f"/plaid-items/{ITEM_ID}/archive-local", json={})
+                rejected = client.post(
+                    f"/plaid-items/{ITEM_ID}/archive-local",
+                    json={"confirm_local_only": False},
+                )
+                invalid = client.post(
+                    f"/plaid-items/{ITEM_ID}/archive-local",
+                    json={"confirm_local_only": "true"},
+                )
+                invalid_item = client.post(
+                    "/plaid-items/not-a-uuid/archive-local",
+                    json={"confirm_local_only": True},
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual(missing.status_code, 422)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid_item.status_code, 422)
+        archive.assert_not_called()
+
+    def test_local_archive_targets_selected_item_and_is_idempotent(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        other_item = "00000000-0000-0000-0000-000000000004"
+        try:
+            with patch.object(
+                main, "archive_plaid_item_without_secret",
+                side_effect=["archived", "archived", "already_archived"],
+            ) as archive, patch.object(main, "remove_item") as remove:
+                responses = [
+                    client.post(
+                        f"/plaid-items/{item_id}/archive-local",
+                        json={"confirm_local_only": True},
+                    )
+                    for item_id in (ITEM_ID, other_item, ITEM_ID)
+                ]
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+
+        self.assertEqual([response.status_code for response in responses], [200, 200, 200])
+        self.assertEqual(
+            [response.json()["already_archived"] for response in responses],
+            [False, False, True],
+        )
+        self.assertTrue(all(
+            response.json()["plaid_revocation_verified"] is False
+            for response in responses
+        ))
+        self.assertEqual(
+            archive.call_args_list,
+            [
+                unittest.mock.call(USER_ID, ITEM_ID),
+                unittest.mock.call(USER_ID, other_item),
+                unittest.mock.call(USER_ID, ITEM_ID),
+            ],
+        )
+        remove.assert_not_called()
+
+    def test_local_archive_rejects_protected_or_unowned_items(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: USER
+        try:
+            for result, status in (
+                ("token_present", 409),
+                ("not_eligible", 409),
+                ("not_found", 404),
+                ("unexpected", 503),
+            ):
+                with self.subTest(result=result), patch.object(
+                    main, "archive_plaid_item_without_secret", return_value=result,
+                ):
+                    response = client.post(
+                        f"/plaid-items/{ITEM_ID}/archive-local",
+                        json={"confirm_local_only": True},
+                    )
+                    self.assertEqual(response.status_code, status)
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
 
     def test_public_token_exchange_stores_item_without_returning_access_token(self):
         client = TestClient(main.app)

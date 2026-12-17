@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from app import plaid_client
 from app.plaid_client import (
@@ -11,6 +12,23 @@ from app.plaid_client import (
 class PlaidClientEnvironmentTests(unittest.TestCase):
     def tearDown(self):
         get_plaid_client.cache_clear()
+        plaid_client.get_institution_logo.cache_clear()
+
+    def test_institution_logo_requests_optional_metadata_and_is_cached(self):
+        client = Mock()
+        client.institutions_get_by_id.return_value = SimpleNamespace(
+            to_dict=lambda: {"institution": {"logo": "encoded-logo"}}
+        )
+        with patch.object(plaid_client, "get_plaid_client", return_value=client):
+            self.assertEqual(
+                plaid_client.get_institution_logo("ins_test", "sandbox"),
+                "encoded-logo",
+            )
+            plaid_client.get_institution_logo("ins_test", "sandbox")
+        client.institutions_get_by_id.assert_called_once()
+        request = client.institutions_get_by_id.call_args.args[0]
+        self.assertTrue(request.options.include_optional_metadata)
+        self.assertEqual(client.institutions_get_by_id.call_args.kwargs["_request_timeout"], 3)
 
     def test_plaid_client_selects_host_and_credentials_by_environment(self):
         configuration = {

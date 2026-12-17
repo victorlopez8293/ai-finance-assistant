@@ -72,9 +72,7 @@
         }
 
         .cash-flow-metrics {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 12px;
+            display: none;
         }
 
         .cash-flow-card {
@@ -101,9 +99,63 @@
             outline-offset: 2px;
         }
 
-        .mobile-metric-selector,
-        .dashboard-view-label {
+        .mobile-metric-selector {
+            display: flex;
+            gap: 10px;
+            padding: 4px 2px 10px;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+            scroll-snap-type: x proximity;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .mobile-metric-selector::-webkit-scrollbar,
+        .account-tiles::-webkit-scrollbar {
             display: none;
+        }
+
+        .mobile-metric-button {
+            flex: 0 0 auto;
+            min-width: 130px;
+            min-height: 48px;
+            padding: 10px 16px;
+            border: 1px solid #dfe5e0;
+            border-radius: 12px;
+            background: #fff;
+            color: #17211d;
+            font: inherit;
+            text-align: left;
+            scroll-snap-align: start;
+            cursor: pointer;
+        }
+
+        .mobile-metric-button.selected {
+            border-color: #315c4b;
+            background: #eaf2ec;
+            box-shadow: inset 0 0 0 1px #315c4b;
+        }
+
+        .mobile-metric-button:focus-visible {
+            outline: 3px solid #315c4b;
+            outline-offset: 2px;
+        }
+
+        .mobile-metric-label {
+            color: #43564a;
+            font-size: .85rem;
+            font-weight: 650;
+            letter-spacing: .04em;
+            line-height: 1.25;
+        }
+
+        .dashboard-view-label {
+            display: block;
+            margin-bottom: 8px;
+            color: #314238;
+            font-size: 1rem;
+            font-weight: 650;
         }
 
         .net-cash-flow-breakdown {
@@ -153,20 +205,6 @@
             text-transform: uppercase;
         }
 
-        .cash-flow-value {
-            display: block;
-            margin: 10px 0 0;
-            font-size: clamp(1.35rem, 3.2vw, 2rem);
-            font-weight: 650;
-            letter-spacing: -.04em;
-            line-height: 1.05;
-            font-variant-numeric: tabular-nums;
-        }
-
-        .cash-flow-value.negative {
-            color: #a63c36;
-        }
-
         .period-label {
             margin-top: 10px;
             color: #728078;
@@ -182,9 +220,37 @@
 
         .chart-wrap .empty-state {
             position: absolute;
-            top: 50%;
+            bottom: 8px;
             width: 100%;
-            transform: translateY(-50%);
+        }
+
+        .chart-total {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 55%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: none;
+        }
+
+        .chart-total[hidden] {
+            display: none;
+        }
+
+        .chart-total-label {
+            display: block;
+            color: #728078;
+            font-size: .8rem;
+        }
+
+        .chart-total-value {
+            display: block;
+            margin-top: 5px;
+            font-size: clamp(1.3rem, 5vw, 2rem);
+            font-weight: 650;
+            font-variant-numeric: tabular-nums;
+            overflow-wrap: anywhere;
         }
 
         .section-heading {
@@ -213,6 +279,7 @@
         }
 
         .connect-bank-button {
+            display: none;
             flex: 0 0 auto;
             border: 0;
             border-radius: 10px;
@@ -229,6 +296,10 @@
             cursor: wait;
         }
 
+        .connect-bank-button.show-on-error {
+            display: block;
+        }
+
         .auth-message.success {
             color: #315c4b;
         }
@@ -236,6 +307,147 @@
         .plaid-item-list {
             display: grid;
             gap: 8px;
+        }
+
+        .account-tiles {
+            display: flex;
+            width: 100%;
+            min-width: 0;
+            gap: 12px;
+            padding: 8px 2px 12px;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+            scroll-snap-type: x proximity;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .desktop-institutions {
+            display: none;
+        }
+
+        .account-carousel-controls {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+
+        .account-carousel-controls[hidden] {
+            display: none;
+        }
+
+        .account-carousel-controls button {
+            width: 36px;
+            height: 36px;
+            border: 1px solid #dfe5e0;
+            border-radius: 50%;
+            background: #fff;
+            color: #315c4b;
+            font-size: 1.2rem;
+            cursor: pointer;
+        }
+
+        .account-carousel-controls button:disabled {
+            opacity: .4;
+            cursor: default;
+        }
+
+        .account-carousel-controls button:focus-visible {
+            outline: 3px solid #315c4b;
+            outline-offset: 2px;
+        }
+
+        .account-tile {
+            display: flex;
+            flex: 0 0 122px;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 2px;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            text-align: center;
+            scroll-snap-align: start;
+            cursor: pointer;
+        }
+
+        .account-tile:focus-visible {
+            outline: 3px solid #315c4b;
+            outline-offset: -2px;
+            border-radius: 12px;
+        }
+
+        .account-logo {
+            position: relative;
+            display: grid;
+            width: 72px;
+            height: 72px;
+            flex: 0 0 72px;
+            place-items: center;
+            margin-bottom: 3px;
+            border: 1px solid #dfe5e0;
+            border-radius: 50%;
+            background: #fff;
+            color: #315c4b;
+            font-size: 1.15rem;
+            font-weight: 700;
+        }
+
+        .account-logo img {
+            width: 75%;
+            height: 75%;
+            object-fit: contain;
+            border-radius: 50%;
+        }
+
+        .account-status-dot {
+            position: absolute;
+            right: -2px;
+            bottom: -2px;
+            width: 19px;
+            height: 19px;
+            border: 2px solid #f7f8f6;
+            border-radius: 50%;
+            background: #6f9c82;
+        }
+
+        .account-status-dot.attention {
+            background: #c58b2b;
+        }
+
+        .account-tile-name {
+            max-width: 100%;
+            font-size: .9rem;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        .account-tile-detail,
+        .account-tile-status {
+            color: #64716b;
+            font-size: .78rem;
+            line-height: 1.25;
+        }
+
+        .account-tile-status.attention {
+            color: #9a6b1f;
+        }
+
+        .account-tile-add .account-logo {
+            background: #f0f2ef;
+            color: #64716b;
+            font-size: 2rem;
+            font-weight: 400;
+        }
+
+        .disconnected-institutions summary {
+            padding: 8px 0;
+            color: #315c4b;
+            cursor: pointer;
+            font-weight: 600;
         }
 
         .plaid-item-row {
@@ -286,6 +498,23 @@
         .plaid-item-action:disabled {
             opacity: .6;
             cursor: wait;
+        }
+
+        .account-dialog-actions {
+            display: grid;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        .account-dialog-actions .plaid-item-action {
+            min-height: 44px;
+            text-align: center;
+        }
+
+        .account-dialog-note {
+            margin-top: 14px;
+            color: #728078;
+            font-size: .85rem;
         }
 
         .category-list {
@@ -564,79 +793,52 @@
                 padding-bottom: 16px;
             }
 
+            .account-tiles {
+                gap: 8px;
+            }
+
+            .account-carousel-controls {
+                display: none;
+            }
+
+            .account-tile {
+                flex: 0 0 96px;
+            }
+
+            .account-logo {
+                width: 64px;
+                height: 64px;
+                flex: 0 0 64px;
+            }
+
+            .account-tile-name {
+                font-size: .83rem;
+            }
+
+            .account-tile-detail,
+            .account-tile-status {
+                font-size: .72rem;
+            }
+
             .spending-summary {
                 margin-bottom: 12px;
             }
 
-            .cash-flow-metrics {
-                display: none;
-            }
-
             .mobile-metric-selector {
-                display: flex;
                 width: calc(100% + 28px);
                 gap: 8px;
                 margin-inline: -14px;
                 padding: 4px 18px 10px;
-                overflow-x: auto;
-                overscroll-behavior-x: contain;
-                scroll-snap-type: x proximity;
-                -webkit-overflow-scrolling: touch;
             }
 
             .mobile-metric-button {
-                display: grid;
-                flex: 0 0 148px;
-                align-content: center;
-                gap: 5px;
-                min-height: 72px;
+                min-width: 0;
+                min-height: 44px;
                 padding: 10px 12px;
-                border: 1px solid #dfe5e0;
-                border-radius: 12px;
-                background: #fff;
-                color: #17211d;
-                font: inherit;
-                text-align: left;
-                scroll-snap-align: start;
-                cursor: pointer;
-            }
-
-            .mobile-metric-button.selected {
-                border-color: #315c4b;
-                background: #eaf2ec;
-                box-shadow: inset 0 0 0 1px #315c4b;
-            }
-
-            .mobile-metric-button:focus-visible {
-                outline: 3px solid #315c4b;
-                outline-offset: 2px;
             }
 
             .mobile-metric-label {
-                color: #43564a;
                 font-size: .76rem;
-                font-weight: 650;
-                letter-spacing: .04em;
-                line-height: 1.25;
-            }
-
-            .mobile-metric-value {
-                font-size: 1.05rem;
-                font-weight: 650;
-                font-variant-numeric: tabular-nums;
-                line-height: 1.1;
-            }
-
-            .mobile-metric-value.negative {
-                color: #a63c36;
-            }
-
-            .dashboard-view-label {
-                display: block;
-                margin-bottom: 8px;
-                color: #314238;
-                font-size: 1rem;
-                font-weight: 650;
             }
 
             .chart-wrap {
@@ -697,7 +899,7 @@
 
             <section class="bank-connections" aria-labelledby="banks-heading">
                 <div class="bank-connections-header">
-                    <h2 id="banks-heading" class="section-heading">Connected institutions</h2>
+                    <h2 id="banks-heading" class="section-heading">Connected Accounts</h2>
                     <button id="connect-bank-button" class="connect-bank-button" type="button">
                         Connect Bank
                     </button>
@@ -709,37 +911,29 @@
                 <div class="cash-flow-metrics">
                     <button class="cash-flow-card" type="button" data-summary-mode="income" aria-pressed="false">
                         <span class="eyebrow">Income</span>
-                        <span id="income-total" class="cash-flow-value">Loading...</span>
                     </button>
                     <button class="cash-flow-card selected" type="button" data-summary-mode="expenses" aria-pressed="true">
                         <span class="eyebrow">Expenses</span>
-                        <span id="expenses-total" class="cash-flow-value">Loading...</span>
                     </button>
                     <button class="cash-flow-card" type="button" data-summary-mode="refunds" aria-pressed="false">
                         <span class="eyebrow">Refunds</span>
-                        <span id="refunds-total" class="cash-flow-value">Loading...</span>
                     </button>
                     <button class="cash-flow-card" type="button" data-summary-mode="net_cash_flow" aria-pressed="false">
                         <span class="eyebrow">Net Cash Flow</span>
-                        <span id="net-cash-flow-total" class="cash-flow-value">Loading...</span>
                     </button>
                 </div>
                 <div class="mobile-metric-selector" role="group" aria-label="Choose dashboard view">
                     <button class="mobile-metric-button selected" type="button" data-summary-mode="expenses" aria-pressed="true">
                         <span class="mobile-metric-label">Expenses</span>
-                        <span id="mobile-expenses-total" class="mobile-metric-value">Loading...</span>
                     </button>
                     <button class="mobile-metric-button" type="button" data-summary-mode="refunds" aria-pressed="false">
                         <span class="mobile-metric-label">Refunds</span>
-                        <span id="mobile-refunds-total" class="mobile-metric-value">Loading...</span>
                     </button>
                     <button class="mobile-metric-button" type="button" data-summary-mode="income" aria-pressed="false">
                         <span class="mobile-metric-label">Income</span>
-                        <span id="mobile-income-total" class="mobile-metric-value">Loading...</span>
                     </button>
                     <button class="mobile-metric-button" type="button" data-summary-mode="net_cash_flow" aria-pressed="false">
                         <span class="mobile-metric-label">Net Cash Flow</span>
-                        <span id="mobile-net-cash-flow-total" class="mobile-metric-value">Loading...</span>
                     </button>
                 </div>
                 <p id="period-label" class="period-label"></p>
@@ -751,6 +945,10 @@
                 </p>
                 <div class="chart-wrap">
                     <canvas id="spendingChart" aria-label="Expenses by category"></canvas>
+                    <div id="chart-total" class="chart-total" aria-live="polite" hidden>
+                        <span id="chart-total-label" class="chart-total-label"></span>
+                        <strong id="chart-total-value" class="chart-total-value"></strong>
+                    </div>
                     <p id="expense-chart-empty" class="empty-state" hidden>
                         No expenses in this period.
                     </p>
@@ -790,6 +988,23 @@
         </div>
     </main>
 
+    <dialog id="account-dialog" aria-labelledby="account-dialog-title" aria-describedby="account-dialog-detail account-dialog-status account-dialog-item-id">
+        <div class="dialog-content">
+            <div class="dialog-header">
+                <div>
+                    <h2 id="account-dialog-title"></h2>
+                    <p id="account-dialog-detail" class="dialog-period"></p>
+                </div>
+                <button id="close-account-dialog" class="close-button" type="button" aria-label="Close account details">&times;</button>
+            </div>
+            <p id="account-dialog-status" class="dialog-period"></p>
+            <p id="account-dialog-item-id" class="dialog-period"></p>
+            <p class="account-dialog-note">These actions affect all accounts linked to this institution.</p>
+            <div id="account-dialog-actions" class="account-dialog-actions"></div>
+            <p id="account-action-message" class="auth-message" aria-live="polite"></p>
+        </div>
+    </dialog>
+
     <dialog id="category-dialog" aria-labelledby="dialog-title">
         <div class="dialog-content">
             <div class="dialog-header">
@@ -824,10 +1039,12 @@
         let currentMonth = '';
         let selectedSummaryMode = 'expenses';
         let latestDashboardSummary = null;
+        let dashboardRequestVersion = 0;
         let accessToken = null;
         let activeUserId = null;
         let supabaseClient = null;
         let transactionCategories = [];
+        let accountDialogTarget = null;
 
         const loginPanel = document.getElementById('login-panel');
         const dashboardPanel = document.getElementById('dashboard-panel');
@@ -861,20 +1078,123 @@
         function setDashboardMessage(message, isError = false) {
             dashboardAuthMessage.textContent = message;
             dashboardAuthMessage.classList.toggle('success', Boolean(message) && !isError);
+            const accountMessage = document.getElementById('account-action-message');
+            accountMessage.textContent = message;
+            accountMessage.classList.toggle('success', Boolean(message) && !isError);
         }
+
+        function accountDescription(account) {
+            if (!account) {
+                return 'Account details unavailable';
+            }
+            const subtype = (account.subtype || '').toLowerCase();
+            const type = (account.type || '').toLowerCase();
+            const label = subtype === 'checking' ? 'Checking'
+                : subtype === 'savings' ? 'Savings'
+                : type === 'credit' || subtype === 'credit card' ? 'Credit Card'
+                : (account.subtype || account.type || account.name || 'Account')
+                    .replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+            return account.mask ? `${label} · •••• ${account.mask}` : label;
+        }
+
+        function itemStatus(status) {
+            return {
+                active: 'Connected',
+                reauth_required: 'Reconnect needed',
+                duplicate_cleanup_required: 'Cleanup needed',
+                disconnected: 'Disconnected',
+                archived_local_only: 'Locally archived; Plaid revocation unverified'
+            }[status] || status.replaceAll('_', ' ');
+        }
+
+        function itemEnvironment(environment) {
+            return {
+                sandbox: 'Sandbox',
+                production: 'Production',
+                development: 'Development'
+            }[environment] || environment;
+        }
+
+        function renderInstitutionActions(item, actions, detailed = false) {
+            function addAction(label, operation, danger = false) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = `plaid-item-action${danger ? ' danger' : ''}`;
+                button.textContent = label;
+                button.setAttribute('aria-label', `${label} for ${item.institution_name || 'institution'}`);
+                button.addEventListener('click', () => operation(item, button));
+                actions.append(button);
+            }
+            if (item.status === 'active') {
+                addAction(detailed ? 'Sync Transactions' : 'Sync', syncInstitution);
+            }
+            if (item.status === 'reauth_required') {
+                addAction('Reconnect', reconnectInstitution);
+                if (item.can_archive_locally) {
+                    addAction('Archive locally', archiveInstitutionLocally, true);
+                }
+            }
+            if (['active', 'reauth_required', 'duplicate_cleanup_required'].includes(item.status)) {
+                addAction('Disconnect', disconnectInstitution, true);
+            }
+        }
+
+        function openAccountDetails(item, account) {
+            const dialog = document.getElementById('account-dialog');
+            accountDialogTarget = { itemId: item.item_id, accountId: account ? account.id : '' };
+            document.getElementById('account-dialog-title').textContent = (
+                item.institution_name || 'Connected institution'
+            );
+            document.getElementById('account-dialog-detail').textContent = accountDescription(account);
+            document.getElementById('account-dialog-status').textContent = (
+                `${itemStatus(item.status)} · ${itemEnvironment(item.environment)}`
+            );
+            document.getElementById('account-dialog-item-id').textContent = (
+                `Item ID (last 8): ${item.item_id.slice(-8)}`
+            );
+            document.getElementById('account-action-message').textContent = '';
+            const actions = document.getElementById('account-dialog-actions');
+            actions.replaceChildren();
+            renderInstitutionActions(item, actions, true);
+            dialog.showModal();
+        }
+
+        function updateAccountCarousel() {
+            const tiles = plaidItemsContainer.querySelector('.account-tiles');
+            const controls = plaidItemsContainer.querySelector('.account-carousel-controls');
+            if (!tiles || !controls) {
+                return;
+            }
+            controls.hidden = tiles.scrollWidth <= tiles.clientWidth + 1;
+            controls.firstElementChild.disabled = tiles.scrollLeft <= 3;
+            controls.lastElementChild.disabled = (
+                tiles.scrollLeft + tiles.clientWidth >= tiles.scrollWidth - 3
+            );
+        }
+
+        window.addEventListener('resize', updateAccountCarousel);
 
         function renderPlaidItems(items) {
             plaidItemsContainer.replaceChildren();
+            const isDisconnected = item => (
+                item.status === 'disconnected' || item.status === 'archived_local_only'
+            );
+            const connectedItems = items.filter(item => !isDisconnected(item));
+            const disconnectedItems = items.filter(isDisconnected);
+            const desktopList = document.createElement('div');
+            desktopList.className = 'plaid-item-list desktop-institutions';
+            const accountTiles = document.createElement('div');
+            accountTiles.className = 'account-tiles';
+            accountTiles.setAttribute('aria-label', 'Connected accounts');
 
-            if (items.length === 0) {
+            if (connectedItems.length === 0) {
                 const empty = document.createElement('p');
                 empty.className = 'empty-state';
                 empty.textContent = 'No institutions connected yet.';
-                plaidItemsContainer.append(empty);
-                return;
+                desktopList.append(empty);
             }
 
-            items.forEach(item => {
+            function renderItem(item, container) {
                 const row = document.createElement('div');
                 row.className = 'plaid-item-row';
 
@@ -889,66 +1209,149 @@
                     ? new Date(item.last_successful_sync_at).toLocaleString()
                     : 'Never';
                 metadata.textContent = (
-                    `${item.status} · ${item.environment} · `
+                    `${item.status === 'archived_local_only' ? itemStatus(item.status) : item.status} · ${item.environment} · `
                     + `${item.account_count} account${item.account_count === 1 ? '' : 's'} · `
                     + `Last successful sync: ${lastSync}`
                 );
                 details.append(name, metadata);
+                if (isDisconnected(item) && Array.isArray(item.accounts)) {
+                    item.accounts.forEach(account => {
+                        const accountLine = document.createElement('p');
+                        accountLine.className = 'plaid-item-meta';
+                        accountLine.textContent = accountDescription(account);
+                        details.append(accountLine);
+                    });
+                }
 
                 const actions = document.createElement('div');
                 actions.className = 'plaid-item-actions';
-                if (item.status === 'active') {
-                    const syncButton = document.createElement('button');
-                    syncButton.type = 'button';
-                    syncButton.className = 'plaid-item-action';
-                    syncButton.textContent = 'Sync';
-                    syncButton.setAttribute(
-                        'aria-label',
-                        `Sync transactions for ${name.textContent}`
-                    );
-                    syncButton.addEventListener('click', () => {
-                        syncInstitution(item, syncButton);
-                    });
-                    actions.append(syncButton);
-                }
-                if (item.status === 'reauth_required') {
-                    const reconnectButton = document.createElement('button');
-                    reconnectButton.type = 'button';
-                    reconnectButton.className = 'plaid-item-action';
-                    reconnectButton.textContent = 'Reconnect';
-                    reconnectButton.addEventListener('click', () => {
-                        reconnectInstitution(item, reconnectButton);
-                    });
-                    actions.append(reconnectButton);
-                }
-                if (
-                    item.status === 'active'
-                    || item.status === 'reauth_required'
-                    || item.status === 'duplicate_cleanup_required'
-                ) {
-                    const disconnectButton = document.createElement('button');
-                    disconnectButton.type = 'button';
-                    disconnectButton.className = 'plaid-item-action danger';
-                    disconnectButton.textContent = 'Disconnect';
-                    disconnectButton.addEventListener('click', () => {
-                        disconnectInstitution(item, disconnectButton);
-                    });
-                    actions.append(disconnectButton);
-                }
+                renderInstitutionActions(item, actions);
                 row.append(details, actions);
-                plaidItemsContainer.append(row);
+                container.append(row);
+            }
+
+            connectedItems.forEach(item => {
+                renderItem(item, desktopList);
+                const accounts = Array.isArray(item.accounts) && item.accounts.length
+                    ? item.accounts : [null];
+                accounts.forEach(account => {
+                    const tile = document.createElement('button');
+                    tile.type = 'button';
+                    tile.className = 'account-tile';
+                    tile.dataset.itemId = item.item_id;
+                    tile.dataset.accountId = account ? account.id : '';
+                    const name = item.institution_name || 'Institution';
+                    const status = itemStatus(item.status);
+                    tile.setAttribute(
+                        'aria-label',
+                        `${name}, ${accountDescription(account)}, ${status}, `
+                        + `${itemEnvironment(item.environment)}, Item ${item.item_id.slice(-8)}`
+                    );
+                    const logo = document.createElement('span');
+                    logo.className = 'account-logo';
+                    logo.setAttribute('aria-hidden', 'true');
+                    const initials = name.trim().split(/\s+/).slice(0, 2)
+                        .map(word => word[0]).join('').toUpperCase() || '•';
+                    logo.textContent = initials;
+                    if (typeof item.institution_logo === 'string'
+                        && item.institution_logo.length <= 1000000
+                        && /^[A-Za-z0-9+/]+={0,2}$/.test(item.institution_logo)) {
+                        const image = document.createElement('img');
+                        image.alt = '';
+                        image.src = `data:image/png;base64,${item.institution_logo}`;
+                        image.addEventListener('error', () => {
+                            image.remove();
+                            logo.prepend(document.createTextNode(initials));
+                        }, { once: true });
+                        logo.textContent = '';
+                        logo.append(image);
+                    }
+                    const dot = document.createElement('span');
+                    dot.className = `account-status-dot${item.status === 'active' ? '' : ' attention'}`;
+                    logo.append(dot);
+                    const title = document.createElement('span');
+                    title.className = 'account-tile-name';
+                    title.textContent = name;
+                    const detail = document.createElement('span');
+                    detail.className = 'account-tile-detail';
+                    detail.textContent = accountDescription(account);
+                    const statusLabel = document.createElement('span');
+                    statusLabel.className = `account-tile-status${item.status === 'active' ? '' : ' attention'}`;
+                    statusLabel.textContent = status;
+                    tile.append(logo, title, detail, statusLabel);
+                    tile.addEventListener('click', () => openAccountDetails(item, account));
+                    accountTiles.append(tile);
+                });
             });
+
+            const addTile = document.createElement('button');
+            addTile.type = 'button';
+            addTile.className = 'account-tile account-tile-add';
+            addTile.setAttribute('aria-label', 'Add bank');
+            const plus = document.createElement('span');
+            plus.className = 'account-logo';
+            plus.setAttribute('aria-hidden', 'true');
+            plus.textContent = '+';
+            const addLabel = document.createElement('span');
+            addLabel.className = 'account-tile-name';
+            addLabel.textContent = 'Add bank';
+            addTile.append(plus, addLabel);
+            addTile.addEventListener('click', connectBank);
+            accountTiles.append(addTile);
+            const controls = document.createElement('div');
+            controls.className = 'account-carousel-controls';
+            controls.hidden = true;
+            [
+                { label: 'Scroll accounts left', text: '‹', direction: -1 },
+                { label: 'Scroll accounts right', text: '›', direction: 1 }
+            ].forEach(({ label, text, direction }) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.setAttribute('aria-label', label);
+                button.textContent = text;
+                button.addEventListener('click', () => {
+                    accountTiles.scrollBy({
+                        left: direction * accountTiles.clientWidth * .8,
+                        behavior: 'smooth'
+                    });
+                });
+                controls.append(button);
+            });
+            accountTiles.addEventListener('scroll', updateAccountCarousel);
+            plaidItemsContainer.append(desktopList, accountTiles, controls);
+            requestAnimationFrame(updateAccountCarousel);
+
+            if (disconnectedItems.length > 0) {
+                const history = document.createElement('details');
+                history.className = 'disconnected-institutions';
+                const summary = document.createElement('summary');
+                summary.textContent = 'Show Disconnected Accounts';
+                const list = document.createElement('div');
+                list.className = 'plaid-item-list';
+                disconnectedItems.forEach(item => renderItem(item, list));
+                history.append(summary, list);
+                plaidItemsContainer.append(history);
+            }
         }
 
         async function loadPlaidItems() {
+            const requestUserId = activeUserId;
             try {
                 const items = await fetchJson('/plaid-items');
+                if (!requestUserId || requestUserId !== activeUserId) {
+                    return false;
+                }
                 if (!Array.isArray(items)) {
                     throw new Error('The linked institutions response was invalid.');
                 }
+                connectBankButton.classList.remove('show-on-error');
                 renderPlaidItems(items);
                 return true;
             } catch (error) {
+                if (!requestUserId || requestUserId !== activeUserId) {
+                    return false;
+                }
+                connectBankButton.classList.add('show-on-error');
                 const message = document.createElement('p');
                 message.className = 'error-state';
                 message.textContent = error.message;
@@ -967,8 +1370,22 @@
             return itemListLoaded;
         }
 
+        function setInstitutionActionsDisabled(button, disabled) {
+            const actions = button.parentElement;
+            actions.querySelectorAll('button').forEach(action => {
+                action.disabled = disabled;
+            });
+        }
+
+        function closeAccountDetails() {
+            const dialog = document.getElementById('account-dialog');
+            if (dialog.open) {
+                dialog.close();
+            }
+        }
+
         async function syncInstitution(item, button) {
-            button.disabled = true;
+            setInstitutionActionsDisabled(button, true);
             setDashboardMessage(`Syncing ${item.institution_name || 'institution'}...`);
             try {
                 const result = await fetchJson(
@@ -979,6 +1396,7 @@
                     throw new Error('The transaction sync response was invalid.');
                 }
                 const refreshed = await refreshInstitutionData();
+                closeAccountDetails();
                 setDashboardMessage(
                     `${item.institution_name || 'Institution'} synced. `
                     + `${result.imported_count} new transaction${result.imported_count === 1 ? '' : 's'} imported.`
@@ -988,22 +1406,25 @@
             } catch (error) {
                 setDashboardMessage(error.message, true);
                 await loadPlaidItems();
+                closeAccountDetails();
             } finally {
-                button.disabled = false;
+                setInstitutionActionsDisabled(button, false);
             }
         }
 
         async function disconnectInstitution(item, button) {
             const name = item.institution_name || 'this institution';
             const confirmed = window.confirm(
-                `Disconnect ${name}? Plaid access will be revoked. `
+                `Disconnect ${name} (${itemEnvironment(item.environment)}; Item ID: ${item.item_id})? `
+                + 'Plaid access will be revoked. '
+                + 'This disconnects all accounts linked to this institution. '
                 + 'Existing accounts and transaction history will be retained.'
             );
             if (!confirmed) {
                 return;
             }
 
-            button.disabled = true;
+            setInstitutionActionsDisabled(button, true);
             setDashboardMessage(`Disconnecting ${name}...`);
             try {
                 await fetchJson(
@@ -1011,19 +1432,71 @@
                     { method: 'DELETE' }
                 );
                 await refreshInstitutionData();
+                closeAccountDetails();
                 setDashboardMessage(
                     `${name} disconnected. Historical transactions were retained.`
                 );
             } catch (error) {
                 setDashboardMessage(error.message, true);
                 await loadPlaidItems();
+                closeAccountDetails();
             } finally {
-                button.disabled = false;
+                setInstitutionActionsDisabled(button, false);
+            }
+        }
+
+        async function archiveInstitutionLocally(item, button) {
+            const name = item.institution_name || 'this institution';
+            const confirmed = window.confirm(
+                `Archive ${name} (${itemEnvironment(item.environment)}; Item ID: ${item.item_id}) locally? `
+                + 'This hides all accounts linked to this item. '
+                + 'It does not revoke or verify Plaid access. '
+                + 'Accounts and transaction history will be retained.'
+            );
+            if (!confirmed) {
+                return;
+            }
+
+            setInstitutionActionsDisabled(button, true);
+            setDashboardMessage(`Archiving ${name} locally...`);
+            let archived = false;
+            try {
+                const result = await fetchJson(
+                    `/plaid-items/${encodeURIComponent(item.item_id)}/archive-local`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ confirm_local_only: true })
+                    }
+                );
+                if (!result || result.status !== 'archived_local_only'
+                    || result.plaid_revocation_verified !== false) {
+                    throw new Error('The local archive response was invalid. Refresh to check its status.');
+                }
+                archived = true;
+                const refreshed = await refreshInstitutionData();
+                closeAccountDetails();
+                setDashboardMessage(
+                    `${name} was archived locally. Plaid revocation was not verified.`
+                    + (refreshed ? '' : ' The account list could not be refreshed.'),
+                    !refreshed
+                );
+            } catch (error) {
+                await loadPlaidItems();
+                closeAccountDetails();
+                setDashboardMessage(
+                    archived
+                        ? `${name} was archived locally, but the dashboard could not be refreshed. Plaid revocation was not verified.`
+                        : error.message,
+                    true
+                );
+            } finally {
+                setInstitutionActionsDisabled(button, false);
             }
         }
 
         async function reconnectInstitution(item, button) {
-            button.disabled = true;
+            setInstitutionActionsDisabled(button, true);
             setDashboardMessage(`Reconnecting ${item.institution_name || 'institution'}...`);
             try {
                 if (!window.Plaid || typeof window.Plaid.create !== 'function') {
@@ -1050,6 +1523,7 @@
                                 { method: 'POST' }
                             );
                             await refreshInstitutionData();
+                            closeAccountDetails();
                             setDashboardMessage(
                                 `Reconnected ${item.institution_name || 'institution'}. `
                                 + `${sync.imported_count} new transaction${sync.imported_count === 1 ? '' : 's'} imported.`
@@ -1057,8 +1531,9 @@
                         } catch (error) {
                             setDashboardMessage(error.message, true);
                             await loadPlaidItems();
+                            closeAccountDetails();
                         } finally {
-                            button.disabled = false;
+                            setInstitutionActionsDisabled(button, false);
                         }
                     },
                     onExit: error => {
@@ -1071,13 +1546,13 @@
                                 : 'Reconnection cancelled.',
                             Boolean(error)
                         );
-                        button.disabled = false;
+                        setInstitutionActionsDisabled(button, false);
                     }
                 });
                 handler.open();
             } catch (error) {
                 setDashboardMessage(error.message, true);
-                button.disabled = false;
+                setInstitutionActionsDisabled(button, false);
             }
         }
 
@@ -1233,6 +1708,7 @@
                 option.value = '';
                 option.textContent = 'No months yet';
                 select.append(option);
+                currentMonth = '';
             } else {
                 months.forEach(month => {
                     const option = document.createElement('option');
@@ -1240,7 +1716,7 @@
                     option.textContent = formatMonth(month);
                     select.append(option);
                 });
-                currentMonth = months[0];
+                currentMonth = months.includes(currentMonth) ? currentMonth : months[0];
                 select.value = currentMonth;
             }
 
@@ -1258,11 +1734,13 @@
 
             const canvas = document.getElementById('spendingChart');
             const emptyState = document.getElementById('expense-chart-empty');
+            const chartTotal = document.getElementById('chart-total');
             const netBreakdown = document.getElementById('net-cash-flow-breakdown');
             const breakdownSection = document.getElementById('category-breakdown-section');
             if (mode === 'net_cash_flow') {
                 canvas.hidden = true;
                 emptyState.hidden = true;
+                chartTotal.hidden = true;
                 netBreakdown.hidden = false;
                 breakdownSection.setAttribute('aria-label', 'Net cash flow breakdown');
                 document.getElementById('flow-income').textContent = currency.format(summary.income);
@@ -1273,6 +1751,11 @@
             }
 
             netBreakdown.hidden = true;
+            chartTotal.hidden = false;
+            document.getElementById('chart-total-label').textContent = {
+                expenses: 'Expenses', refunds: 'Refunds', income: 'Income'
+            }[mode];
+            document.getElementById('chart-total-value').textContent = currency.format(summary[mode]);
             breakdownSection.setAttribute('aria-label', `${mode} breakdown`);
             const categoryDataKey = mode;
             const activeCategories = summary.categories.filter(
@@ -1595,12 +2078,17 @@
         }
 
         async function loadDashboard() {
-            const query = currentMonth
-                ? `?${new URLSearchParams({ month: currentMonth })}`
+            const requestVersion = ++dashboardRequestVersion;
+            const requestedMonth = currentMonth;
+            const query = requestedMonth
+                ? `?${new URLSearchParams({ month: requestedMonth })}`
                 : '';
 
             try {
                 const summary = await fetchJson(`/dashboard-data${query}`);
+                if (requestVersion !== dashboardRequestVersion) {
+                    return;
+                }
                 if (
                     !summary
                     || !Array.isArray(summary.categories)
@@ -1622,42 +2110,22 @@
                     }
                 });
 
-                document.getElementById('income-total').textContent = currency.format(summary.income);
-                document.getElementById('expenses-total').textContent = currency.format(summary.expenses);
-                document.getElementById('refunds-total').textContent = currency.format(summary.refunds);
-                document.getElementById('mobile-income-total').textContent = currency.format(summary.income);
-                document.getElementById('mobile-expenses-total').textContent = currency.format(summary.expenses);
-                document.getElementById('mobile-refunds-total').textContent = currency.format(summary.refunds);
-                const netCashFlow = document.getElementById('net-cash-flow-total');
-                netCashFlow.textContent = currency.format(summary.net_cash_flow);
-                netCashFlow.classList.toggle('negative', summary.net_cash_flow < 0);
-                const mobileNetCashFlow = document.getElementById('mobile-net-cash-flow-total');
-                mobileNetCashFlow.textContent = currency.format(summary.net_cash_flow);
-                mobileNetCashFlow.classList.toggle('negative', summary.net_cash_flow < 0);
-                document.getElementById('period-label').textContent = formatMonth(currentMonth);
+                document.getElementById('period-label').textContent = formatMonth(requestedMonth);
 
                 latestDashboardSummary = summary;
                 renderDashboardSummary(summary);
             } catch (error) {
+                if (requestVersion !== dashboardRequestVersion) {
+                    return;
+                }
                 latestDashboardSummary = null;
-                document.getElementById('income-total').textContent = 'Unavailable';
-                document.getElementById('expenses-total').textContent = 'Unavailable';
-                document.getElementById('refunds-total').textContent = 'Unavailable';
-                document.getElementById('mobile-income-total').textContent = 'Unavailable';
-                document.getElementById('mobile-expenses-total').textContent = 'Unavailable';
-                document.getElementById('mobile-refunds-total').textContent = 'Unavailable';
-                const netCashFlow = document.getElementById('net-cash-flow-total');
-                netCashFlow.textContent = 'Unavailable';
-                netCashFlow.classList.remove('negative');
-                const mobileNetCashFlow = document.getElementById('mobile-net-cash-flow-total');
-                mobileNetCashFlow.textContent = 'Unavailable';
-                mobileNetCashFlow.classList.remove('negative');
                 document.getElementById('period-label').textContent = 'Could not load spending data.';
                 if (categoryChart) {
                     categoryChart.destroy();
                     categoryChart = null;
                 }
                 document.getElementById('spendingChart').hidden = true;
+                document.getElementById('chart-total').hidden = true;
                 document.getElementById('net-cash-flow-breakdown').hidden = true;
                 const chartEmptyState = document.getElementById('expense-chart-empty');
                 chartEmptyState.textContent = 'Could not load expense data.';
@@ -1709,11 +2177,38 @@
         document.getElementById('close-dialog').addEventListener('click', () => {
             document.getElementById('category-dialog').close();
         });
+        document.getElementById('close-account-dialog').addEventListener('click', () => {
+            closeAccountDetails();
+        });
+        document.getElementById('account-dialog').addEventListener('close', () => {
+            if (!accountDialogTarget) {
+                return;
+            }
+            const target = Array.from(document.querySelectorAll('.account-tile')).find(tile => (
+                tile.dataset.itemId === accountDialogTarget.itemId
+                && tile.dataset.accountId === accountDialogTarget.accountId
+            ));
+            const fallback = document.querySelector('.account-tile-add');
+            if (target && target.getClientRects().length) {
+                target.focus();
+            } else if (fallback && fallback.getClientRects().length) {
+                fallback.focus();
+            } else {
+                connectBankButton.focus();
+            }
+            accountDialogTarget = null;
+        });
 
         async function activateSession(session) {
             if (!session) {
                 accessToken = null;
                 activeUserId = null;
+                dashboardRequestVersion += 1;
+                plaidItemsContainer.replaceChildren();
+                const accountDialog = document.getElementById('account-dialog');
+                if (accountDialog.open) {
+                    accountDialog.close();
+                }
                 dashboardPanel.hidden = true;
                 loginPanel.hidden = false;
                 return;
@@ -1731,6 +2226,11 @@
                     throw new Error('Sign in to load your dashboard.');
                 }
 
+                if (activeUserId !== userId) {
+                    dashboardRequestVersion += 1;
+                    plaidItemsContainer.replaceChildren();
+                    closeAccountDetails();
+                }
                 activeUserId = userId;
                 loginPanel.hidden = true;
                 dashboardPanel.hidden = false;

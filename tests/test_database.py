@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -152,6 +153,39 @@ class DatabaseEnvironmentTests(unittest.TestCase):
             get_available_months(environment="production"),
             ["2026-12"],
         )
+
+    def test_resync_preserves_explicit_duplicate_exclusion_and_other_history(self):
+        create_tables()
+        for transaction_id in ("duplicate", "historical"):
+            save_transaction(
+                transaction_id, "Shop", 8.0, "2026-12-01", "FOOD",
+                environment="production", item_id="disconnected-item",
+            )
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            connection.execute(
+                "UPDATE transactions SET excluded_from_dashboard = 1 "
+                "WHERE id = ? AND item_id = ? AND environment = ?",
+                ("duplicate", "disconnected-item", "production"),
+            )
+            connection.commit()
+
+        save_transaction(
+            "duplicate", "Shop", 8.0, "2026-12-01", "FOOD",
+            environment="production", item_id="disconnected-item",
+        )
+
+        self.assertEqual(
+            get_dashboard_transactions(environment="production"),
+            [(8.0, "FOOD", None)],
+        )
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT id, excluded_from_dashboard FROM transactions "
+                    "ORDER BY id"
+                ).fetchall(),
+                [("duplicate", 1), ("historical", 0)],
+            )
 
     def test_queries_and_transaction_ids_are_environment_scoped(self):
         create_tables()

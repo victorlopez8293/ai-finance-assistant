@@ -2,11 +2,15 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from datetime import datetime, timezone
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Optional
+from uuid import UUID
 
 from plaid.exceptions import ApiException
+from pydantic import BaseModel, StrictBool
+from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.database import (
     create_tables,
@@ -35,6 +39,8 @@ from app.plaid_item_store import (
     PlaidItemTokenUnavailableError,
     get_plaid_item,
     list_plaid_items,
+    plaid_item_has_secret,
+    archive_plaid_item_without_secret,
     store_plaid_item,
     finalize_plaid_item_disconnect,
     mark_plaid_item_reauth_required,
@@ -68,6 +74,7 @@ from app.plaid_client import (
     create_link_token,
     exchange_public_token,
     get_accounts,
+    get_institution_logo,
     get_item_metadata,
     get_transactions,
     create_update_link_token,
@@ -75,6 +82,7 @@ from app.plaid_client import (
 )
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
 
 create_tables()
 
@@ -97,6 +105,10 @@ TRANSACTION_CATEGORIES = (
     "TRANSFER_OUT",
     "Unknown",
 )
+
+
+class LocalArchiveConfirmation(BaseModel):
+    confirm_local_only: StrictBool
 
 
 def _call_plaid(operation, *args):
@@ -614,6 +626,10 @@ def plaid_items(user: AuthenticatedUser = Depends(get_current_user)):
     try:
         items = list_plaid_items(user.user_id)
         for item in items:
+            item["can_archive_locally"] = (
+                item.get("status") == "reauth_required"
+                and not plaid_item_has_secret(user.user_id, item["id"])
+            )
             if (
                 item.get("status") == "active"
                 and (
@@ -658,6 +674,22 @@ def plaid_items(user: AuthenticatedUser = Depends(get_current_user)):
             detail="Plaid items could not be loaded.",
         ) from error
 
+    logos = {}
+    for item in items:
+        key = (item.get("institution_id"), item["environment"])
+        if not key[0] or key in logos:
+            continue
+        try:
+            logos[key] = get_institution_logo(*key)
+        except (
+            ApiException,
+            PlaidEnvironmentNotConfiguredError,
+            Urllib3Error,
+            TimeoutError,
+        ) as error:
+            logger.warning("Institution logo unavailable (%s).", type(error).__name__)
+            logos[key] = None
+
     return [
         {
             "item_id": item["id"],
@@ -666,6 +698,11 @@ def plaid_items(user: AuthenticatedUser = Depends(get_current_user)):
             "status": item["status"],
             "environment": item["environment"],
             "account_count": item.get("account_count", 0),
+            "accounts": item.get("accounts", []),
+            "can_archive_locally": item["can_archive_locally"],
+            "institution_logo": logos.get(
+                (item.get("institution_id"), item["environment"])
+            ),
             "last_successful_sync_at": item.get("last_successful_sync_at"),
             "created_at": item["created_at"],
         }
@@ -874,6 +911,45 @@ def disconnect_plaid_item(
             ),
         ) from error
     return {"item_id": item_id, "status": "disconnected"}
+
+
+@app.post("/plaid-items/{item_id}/archive-local")
+def archive_plaid_item_locally(
+    item_id: UUID,
+    confirmation: LocalArchiveConfirmation,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    if not confirmation.confirm_local_only:
+        raise HTTPException(
+            status_code=400,
+            detail="Confirm that this is a local-only archive.",
+        )
+    try:
+        result = archive_plaid_item_without_secret(user.user_id, str(item_id))
+    except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The item could not be archived locally.",
+        ) from error
+
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="Plaid Item was not found.")
+    if result in {"token_present", "not_eligible"}:
+        raise HTTPException(
+            status_code=409,
+            detail="This item is not eligible for local-only archive.",
+        )
+    if result not in {"archived", "already_archived"}:
+        raise HTTPException(
+            status_code=503,
+            detail="The item could not be archived locally.",
+        )
+    return {
+        "item_id": str(item_id),
+        "status": "archived_local_only",
+        "already_archived": result == "already_archived",
+        "plaid_revocation_verified": False,
+    }
 
 
 @app.post("/plaid-items/{item_id}/reconnect-link-token")

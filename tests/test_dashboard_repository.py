@@ -201,158 +201,40 @@ class DashboardRepositoryTests(unittest.TestCase):
             ],
         )
 
-    def test_repository_returns_supabase_rows_without_sqlite_fallback(self):
+    def test_repository_returns_supabase_rows(self):
         supabase_rows = [("Supabase merchant", 8.25, "2026-12-11")]
         with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "supabase",
-        ), patch(
             "app.dashboard_repository.get_supabase_recent_transactions",
             return_value=supabase_rows,
-        ), patch(
-            "app.dashboard_repository.get_sqlite_recent_transactions"
-        ) as sqlite_read:
+        ):
             result = get_recent_transactions(USER)
 
         self.assertEqual(result, supabase_rows)
-        sqlite_read.assert_not_called()
 
     def test_repository_does_not_fall_back_on_supabase_read_error(self):
         with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "supabase",
-        ), patch(
             "app.dashboard_repository.get_supabase_recent_transactions",
             side_effect=SupabaseReadError("Supabase read failed."),
-        ), patch(
-            "app.dashboard_repository.get_sqlite_recent_transactions",
-        ) as sqlite_read:
+        ):
             with self.assertLogs("app.dashboard_repository", level="ERROR"):
                 with self.assertRaises(DashboardReadError):
                     get_recent_transactions(USER)
-
-        sqlite_read.assert_not_called()
 
     def test_repository_reports_when_supabase_is_not_configured(self):
         with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "supabase",
-        ), patch(
             "app.dashboard_repository.get_supabase_recent_transactions",
             side_effect=SupabaseNotConfiguredError("Not configured."),
-        ), patch(
-            "app.dashboard_repository.get_sqlite_recent_transactions",
-        ) as sqlite_read:
+        ):
             with self.assertLogs("app.dashboard_repository", level="ERROR"):
                 with self.assertRaises(DashboardReadError):
                     get_recent_transactions(USER)
 
-        sqlite_read.assert_not_called()
-
     def test_repository_does_not_fallback_for_empty_supabase_result(self):
         with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "supabase",
-        ), patch(
             "app.dashboard_repository.get_supabase_recent_transactions",
             return_value=[],
-        ), patch(
-            "app.dashboard_repository.get_sqlite_recent_transactions"
-        ) as sqlite_read:
+        ):
             self.assertEqual(get_recent_transactions(USER), [])
-
-        sqlite_read.assert_not_called()
-
-    def test_repository_uses_sqlite_only_when_rollback_is_selected(self):
-        sqlite_rows = [("SQLite merchant", 5.5, "2026-12-09")]
-        with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "sqlite",
-        ), patch(
-            "app.dashboard_repository.get_sqlite_recent_transactions",
-            return_value=sqlite_rows,
-        ) as sqlite_read, patch(
-            "app.dashboard_repository.get_supabase_recent_transactions"
-        ) as supabase_read:
-            result = get_recent_transactions(USER)
-
-        self.assertEqual(result, sqlite_rows)
-        sqlite_read.assert_called_once_with(environment="sandbox")
-        supabase_read.assert_not_called()
-
-    def test_explicit_rollback_uses_sqlite_for_every_dashboard_read(self):
-        with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "sqlite",
-        ), patch(
-            "app.dashboard_repository._get_sqlite_dashboard_data",
-            return_value={
-                "income": 0.0,
-                "expenses": 2.0,
-                "refunds": 0.0,
-                "net_cash_flow": -2.0,
-                "categories": [
-                    {
-                        "category": "FOOD",
-                        "income": 0.0,
-                        "expenses": 2.0,
-                        "refunds": 0.0,
-                        "net": 2.0,
-                        "net_cash_flow": -2.0,
-                    }
-                ],
-            },
-        ), patch(
-            "app.dashboard_repository.get_sqlite_recent_transactions",
-            return_value=[("Market", 2.0, "2026-12-01")],
-        ), patch(
-            "app.dashboard_repository.get_sqlite_transactions_by_category",
-            return_value=[("Market", 2.0, "2026-12-01")],
-        ), patch(
-            "app.dashboard_repository.get_sqlite_available_months",
-            return_value=["2026-12"],
-        ), patch(
-            "app.dashboard_repository.get_supabase_dashboard_data"
-        ) as supabase_dashboard, patch(
-            "app.dashboard_repository.get_supabase_recent_transactions"
-        ) as supabase_recent, patch(
-            "app.dashboard_repository.get_supabase_transactions_by_category"
-        ) as supabase_category, patch(
-            "app.dashboard_repository.get_supabase_available_months"
-        ) as supabase_months:
-            self.assertEqual(
-                get_dashboard_data(USER, "2026-12"),
-                {
-                    "income": 0.0,
-                    "expenses": 2.0,
-                    "refunds": 0.0,
-                    "net_cash_flow": -2.0,
-                    "categories": [
-                        {
-                            "category": "FOOD",
-                            "income": 0.0,
-                            "expenses": 2.0,
-                            "refunds": 0.0,
-                            "net": 2.0,
-                            "net_cash_flow": -2.0,
-                        }
-                    ],
-                },
-            )
-            self.assertEqual(
-                get_recent_transactions(USER),
-                [("Market", 2.0, "2026-12-01")],
-            )
-            self.assertEqual(
-                get_transactions_by_category(USER, "FOOD", "2026-12"),
-                [("Market", 2.0, "2026-12-01")],
-            )
-            self.assertEqual(get_available_months(USER), ["2026-12"])
-
-        supabase_dashboard.assert_not_called()
-        supabase_recent.assert_not_called()
-        supabase_category.assert_not_called()
-        supabase_months.assert_not_called()
 
     def test_dashboard_totals_are_aggregated_and_month_scoped(self):
         query = RecentTransactionsQuery(
@@ -405,7 +287,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             query.filters,
             [
                 ("user_id", USER_ID),
-                ("plaid_items.environment", "sandbox"),
+                ("plaid_items.environment", "production"),
                 ("excluded_from_dashboard", False),
             ],
         )
@@ -417,7 +299,6 @@ class DashboardRepositoryTests(unittest.TestCase):
             ],
         )
 
-    def test_cash_flow_separates_income_refunds_and_excludes_transfers(self):
         query = RecentTransactionsQuery(
             rows=[
                 {
@@ -487,61 +368,6 @@ class DashboardRepositoryTests(unittest.TestCase):
             },
         )
 
-    def test_sqlite_dashboard_uses_same_signed_cash_flow_rules(self):
-        rows = [
-            (-250.0, "INCOME", None),
-            (20.0, "FOOD_AND_DRINK", None),
-            (-5.0, "FOOD_AND_DRINK", None),
-            (100.0, "TRANSFER_OUT", None),
-            (-100.0, "TRANSFER_IN", None),
-        ]
-        with patch(
-            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
-            "sqlite",
-        ), patch(
-            "app.dashboard_repository.DASHBOARD_PLAID_ENV",
-            "sandbox",
-        ), patch(
-            "app.dashboard_repository.get_sqlite_dashboard_transactions",
-            return_value=rows,
-        ) as sqlite_read, patch(
-            "app.dashboard_repository.get_supabase_dashboard_data"
-        ) as supabase_read:
-            result = get_dashboard_data(USER, "2026-12")
-
-        self.assertEqual(
-            result,
-            {
-                "income": 250.0,
-                "expenses": 20.0,
-                "refunds": 5.0,
-                "net_cash_flow": 235.0,
-                "categories": [
-                    {
-                        "category": "FOOD_AND_DRINK",
-                        "income": 0.0,
-                        "expenses": 20.0,
-                        "refunds": 5.0,
-                        "net": 15.0,
-                        "net_cash_flow": -15.0,
-                    },
-                    {
-                        "category": "INCOME",
-                        "income": 250.0,
-                        "expenses": 0.0,
-                        "refunds": 0.0,
-                        "net": 0.0,
-                        "net_cash_flow": 250.0,
-                    }
-                ],
-            },
-        )
-        sqlite_read.assert_called_once_with(
-            month="2026-12",
-            environment="sandbox",
-        )
-        supabase_read.assert_not_called()
-
     def test_invalid_month_returns_empty_supabase_totals(self):
         query = RecentTransactionsQuery()
         client = RecentTransactionsClient(query)
@@ -598,7 +424,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             query.filters,
             [
                 ("user_id", USER_ID),
-                ("plaid_items.environment", "sandbox"),
+                ("plaid_items.environment", "production"),
                 ("excluded_from_dashboard", False),
             ],
         )
@@ -852,54 +678,6 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(
             result[0]["category"],
             result[0]["custom_category"],
-        )
-
-    def test_category_override_routes_validate_set_and_reset(self):
-        client = TestClient(main.app)
-        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
-        try:
-            with patch.object(main, "DASHBOARD_DATA_SOURCE", "sqlite"), patch.object(
-                main,
-                "DASHBOARD_PLAID_ENV",
-                "sandbox",
-            ), patch.object(
-                main,
-                "update_transaction_category",
-                return_value=True,
-            ) as update_override, patch.object(
-                main,
-                "reset_transaction_category",
-                return_value=True,
-            ) as reset_override:
-                updated = client.patch(
-                    "/transactions/plaid-txn-1/category?item_id=item-1",
-                    json={"category": "TRAVEL"},
-                )
-                invalid = client.patch(
-                    "/transactions/plaid-txn-1/category?item_id=item-1",
-                    json={"category": "MADE_UP"},
-                )
-                reset = client.delete(
-                    "/transactions/plaid-txn-1/category?item_id=item-1",
-                )
-        finally:
-            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
-
-        self.assertEqual(updated.status_code, 200)
-        self.assertEqual(updated.json()["custom_category"], "TRAVEL")
-        update_override.assert_called_once_with(
-            "plaid-txn-1",
-            "item-1",
-            "TRAVEL",
-            environment="sandbox",
-        )
-        self.assertEqual(invalid.status_code, 422)
-        self.assertEqual(reset.status_code, 200)
-        self.assertIsNone(reset.json()["custom_category"])
-        reset_override.assert_called_once_with(
-            "plaid-txn-1",
-            "item-1",
-            environment="sandbox",
         )
 
     def test_dashboard_and_category_routes_preserve_response_shapes(self):

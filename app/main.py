@@ -12,12 +12,6 @@ from plaid.exceptions import ApiException
 from pydantic import BaseModel, StrictBool
 from urllib3.exceptions import HTTPError as Urllib3Error
 
-from app.database import (
-    create_tables,
-    save_transaction,
-    reset_transaction_category,
-    update_transaction_category,
-)
 
 from app.dashboard_repository import (
     DashboardReadError,
@@ -83,8 +77,6 @@ from app.plaid_client import (
 
 app = FastAPI()
 logger = logging.getLogger(__name__)
-
-create_tables()
 
 TRANSACTION_CATEGORIES = (
     "BANK_FEES",
@@ -426,7 +418,7 @@ def supabase_status():
 
     return {
         "connected": True,
-        "storage": "sqlite+supabase",
+        "storage": "supabase",
     }
 
 
@@ -845,7 +837,7 @@ def simple_transactions(
     if supabase_error:
         raise HTTPException(
             status_code=503,
-            detail="Transactions were saved to SQLite but could not be fully written to Supabase.",
+            detail="Could not write transactions to Supabase.",
         ) from supabase_error
 
     try:
@@ -1074,37 +1066,19 @@ async def set_transaction_category(
             detail="Select a category from the predefined list.",
         )
 
-    if DASHBOARD_DATA_SOURCE == "sqlite":
-        if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
-            raise HTTPException(
-                status_code=503,
-                detail="The dashboard environment is not supported.",
-            )
-        updated = update_transaction_category(
+    try:
+        updated = update_supabase_transaction_category(
+            user.user_id,
+            user.access_token,
             transaction_id,
             item_id,
             category,
-            environment=DASHBOARD_PLAID_ENV,
         )
-    elif DASHBOARD_DATA_SOURCE == "supabase":
-        try:
-            updated = update_supabase_transaction_category(
-                user.user_id,
-                user.access_token,
-                transaction_id,
-                item_id,
-                category,
-            )
-        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
-            raise HTTPException(
-                status_code=503,
-                detail="The transaction category could not be updated.",
-            ) from error
-    else:
+    except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
         raise HTTPException(
             status_code=503,
-            detail="DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'.",
-        )
+            detail="The transaction category could not be updated.",
+        ) from error
 
     if not updated:
         raise HTTPException(status_code=404, detail="Transaction not found.")
@@ -1121,35 +1095,18 @@ def reset_transaction_category_override(
     item_id: str,
     user: AuthenticatedUser = Depends(get_dashboard_user),
 ):
-    if DASHBOARD_DATA_SOURCE == "sqlite":
-        if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
-            raise HTTPException(
-                status_code=503,
-                detail="The dashboard environment is not supported.",
-            )
-        updated = reset_transaction_category(
+    try:
+        updated = reset_supabase_transaction_category(
+            user.user_id,
+            user.access_token,
             transaction_id,
             item_id,
-            environment=DASHBOARD_PLAID_ENV,
         )
-    elif DASHBOARD_DATA_SOURCE == "supabase":
-        try:
-            updated = reset_supabase_transaction_category(
-                user.user_id,
-                user.access_token,
-                transaction_id,
-                item_id,
-            )
-        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
-            raise HTTPException(
-                status_code=503,
-                detail="The transaction category could not be reset.",
-            ) from error
-    else:
+    except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
         raise HTTPException(
             status_code=503,
-            detail="DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'.",
-        )
+            detail="The transaction category could not be reset.",
+        ) from error
 
     if not updated:
         raise HTTPException(status_code=404, detail="Transaction not found.")

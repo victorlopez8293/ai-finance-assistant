@@ -12,11 +12,9 @@ from supabase_auth.errors import (
     AuthRetryableError,
 )
 
-from app.settings import DASHBOARD_DATA_SOURCE
 from app.supabase_client import (
     SupabaseNotConfiguredError,
     get_supabase_auth_client,
-    get_supabase_user_id,
 )
 
 
@@ -156,20 +154,4 @@ def get_current_user(
 def get_dashboard_user(
     user: AuthenticatedUser = Depends(get_current_user),
 ):
-    if DASHBOARD_DATA_SOURCE == "sqlite":
-        # SQLite has no user_id column, so rollback must remain single-owner.
-        try:
-            current_owner_id = get_supabase_user_id()
-        except SupabaseNotConfiguredError as error:
-            raise HTTPException(
-                status_code=503,
-                detail="The SQLite rollback owner is not configured.",
-            ) from error
-
-        if user.user_id != current_owner_id:
-            raise HTTPException(
-                status_code=403,
-                detail="SQLite rollback is restricted to the existing owner.",
-            )
-
     return user

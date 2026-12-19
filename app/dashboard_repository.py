@@ -5,12 +5,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from httpx import HTTPError as HttpxError
 from postgrest.exceptions import APIError
 
-from app.database import (
-    get_available_months as get_sqlite_available_months,
-    get_dashboard_transactions as get_sqlite_dashboard_transactions,
-    get_recent_transactions as get_sqlite_recent_transactions,
-    get_transactions_by_category as get_sqlite_transactions_by_category,
-)
 from app.auth import AuthenticatedUser
 from app.settings import DASHBOARD_DATA_SOURCE, DASHBOARD_PLAID_ENV
 from app.supabase_client import (
@@ -259,45 +253,20 @@ def _read_from_supabase(operation, *args):
         ) from error
 
 
-def _read(sqlite_operation, supabase_operation, user, *args):
-    environment = _dashboard_environment()
-    if DASHBOARD_DATA_SOURCE == "sqlite":
-        return sqlite_operation(*args, environment=environment)
-    if DASHBOARD_DATA_SOURCE != "supabase":
-        raise DashboardReadError(
-            "DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'."
-        )
+def get_dashboard_data(user: AuthenticatedUser, month=None):
     return _read_from_supabase(
-        supabase_operation,
+        get_supabase_dashboard_data,
         user.user_id,
         user.access_token,
-        *args,
-    )
-
-
-def _get_sqlite_dashboard_data(month=None, environment=None):
-    return _summarize_finances(
-        get_sqlite_dashboard_transactions(
-            month=month,
-            environment=environment or _dashboard_environment(),
-        )
-    )
-
-
-def get_dashboard_data(user: AuthenticatedUser, month=None):
-    return _read(
-        _get_sqlite_dashboard_data,
-        get_supabase_dashboard_data,
-        user,
         month,
     )
 
 
 def get_recent_transactions(user: AuthenticatedUser):
-    return _read(
-        get_sqlite_recent_transactions,
+    return _read_from_supabase(
         get_supabase_recent_transactions,
-        user,
+        user.user_id,
+        user.access_token,
     )
 
 
@@ -306,18 +275,18 @@ def get_transactions_by_category(
     category,
     month=None,
 ):
-    return _read(
-        get_sqlite_transactions_by_category,
+    return _read_from_supabase(
         get_supabase_transactions_by_category,
-        user,
+        user.user_id,
+        user.access_token,
         category,
         month,
     )
 
 
 def get_available_months(user: AuthenticatedUser):
-    return _read(
-        get_sqlite_available_months,
+    return _read_from_supabase(
         get_supabase_available_months,
-        user,
+        user.user_id,
+        user.access_token,
     )

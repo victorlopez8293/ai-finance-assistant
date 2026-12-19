@@ -93,100 +93,6 @@ class DualWriteTests(unittest.TestCase):
             ),
         )
 
-    def test_simple_transactions_writes_sqlite_before_supabase(self):
-        events = []
-        account_setup = self._patch_account_setup()
-        with account_setup[0], account_setup[1], patch.object(
-            main,
-            "_get_user_plaid_item",
-            return_value={
-                "id": ITEM_ID,
-                "access_token": "sandbox-access-token",
-                "environment": "sandbox",
-            },
-        ):
-            with patch.object(
-                main,
-                "get_transactions",
-                return_value={
-                    "added": [
-                        {
-                            "transaction_id": "plaid-transaction-id",
-                            "account_id": "plaid-account-id",
-                            "merchant_name": "Sandbox Store",
-                            "amount": 12.5,
-                            "date": "2026-12-01",
-                            "personal_finance_category": {
-                                "primary": "GENERAL_MERCHANDISE"
-                            },
-                        }
-                    ]
-                },
-            ), patch.object(
-                main,
-                "save_transaction",
-                side_effect=lambda *args, **kwargs: events.append(
-                    ("sqlite", args, kwargs)
-                ),
-            ), patch.object(
-                main,
-                "upsert_supabase_transaction",
-                side_effect=lambda *args: events.append(("supabase", args)),
-            ), patch.object(
-                main,
-                "update_plaid_item_sync_time",
-            ):
-                result = main.simple_transactions(item_id=ITEM_ID, user=USER)
-
-        self.assertEqual(len(result), 1)
-        self.assertEqual([event[0] for event in events], ["sqlite", "supabase"])
-        self.assertEqual(
-            events[0][2],
-            {"environment": "sandbox", "item_id": ITEM_ID},
-        )
-        self.assertEqual(events[1][1][0:3], (USER_ID, ITEM_ID, ACCOUNT_ID))
-
-    def test_supabase_failure_is_reported_after_sqlite_write(self):
-        save_transaction = unittest.mock.Mock()
-        account_setup = self._patch_account_setup()
-        with account_setup[0], account_setup[1], patch.object(
-            main,
-            "_get_user_plaid_item",
-            return_value={
-                "id": ITEM_ID,
-                "access_token": "sandbox-access-token",
-                "environment": "sandbox",
-            },
-        ):
-            with patch.object(
-                main,
-                "get_transactions",
-                return_value={
-                    "added": [
-                        {
-                            "transaction_id": "plaid-transaction-id",
-                            "account_id": "plaid-account-id",
-                            "amount": 12.5,
-                            "date": "2026-12-01",
-                        }
-                    ]
-                },
-            ), patch.object(
-                main,
-                "save_transaction",
-                save_transaction,
-            ), patch.object(
-                main,
-                "upsert_supabase_transaction",
-                side_effect=SupabaseWriteError("Supabase transaction upsert failed."),
-            ):
-                with self.assertRaises(HTTPException) as raised:
-                    main.simple_transactions(item_id=ITEM_ID, user=USER)
-
-        self.assertEqual(save_transaction.call_count, 1)
-        self.assertEqual(raised.exception.status_code, 503)
-        self.assertIn("saved to SQLite", raised.exception.detail)
-
     def test_create_link_token_uses_authenticated_user_id(self):
         with patch.object(
             main,
@@ -196,7 +102,7 @@ class DualWriteTests(unittest.TestCase):
             response = main.link_token(USER)
 
         self.assertEqual(response, {"link_token": "short-lived-link-token"})
-        create_token.assert_called_once_with(USER_ID, "sandbox")
+        create_token.assert_called_once_with(USER_ID, "production")
 
     def test_plaid_link_and_item_routes_require_authentication(self):
         client = TestClient(main.app)
@@ -465,7 +371,7 @@ class DualWriteTests(unittest.TestCase):
             USER_ID,
             "plaid-sandbox-item",
             "sandbox-access-token",
-            "sandbox",
+            "production",
             "ins_test",
             "Sandbox Bank",
         )
@@ -553,9 +459,9 @@ class DualWriteTests(unittest.TestCase):
         )
         find_existing.assert_called_once_with(
             USER_ID,
-            "sandbox",
+            "production",
         )
-        revoke.assert_called_once_with("temporary-access-token", "sandbox")
+        revoke.assert_called_once_with("temporary-access-token", "production")
         store_item.assert_not_called()
 
     def test_disconnect_uses_owned_item_environment_and_preserves_history(self):

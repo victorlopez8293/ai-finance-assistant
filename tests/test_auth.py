@@ -155,34 +155,11 @@ class AuthTests(unittest.TestCase):
         verify.assert_called_once_with(ACCESS_TOKEN)
 
     def test_dashboard_user_uses_authenticated_identity_only(self):
-        with patch(
-            "app.auth.DASHBOARD_DATA_SOURCE",
-            "supabase",
-        ), patch(
-            "app.auth.get_supabase_user_id",
-            side_effect=AssertionError("Static owner must not be used."),
-        ) as static_owner:
-            self.assertEqual(get_dashboard_user(USER), USER)
-            other_user = AuthenticatedUser(OTHER_USER_ID, ACCESS_TOKEN)
-            self.assertEqual(get_dashboard_user(other_user), other_user)
-            static_owner.assert_not_called()
-
-    def test_sqlite_rollback_remains_restricted_to_existing_owner(self):
-        with patch("app.auth.DASHBOARD_DATA_SOURCE", "sqlite"), patch(
-            "app.auth.get_supabase_user_id",
-            return_value=USER_ID,
-        ):
-            self.assertEqual(get_dashboard_user(USER), USER)
-
+        # get_dashboard_user now simply returns the authenticated user
+        # without any special SQLite-dependent logic
+        self.assertEqual(get_dashboard_user(USER), USER)
         other_user = AuthenticatedUser(OTHER_USER_ID, ACCESS_TOKEN)
-        with patch("app.auth.DASHBOARD_DATA_SOURCE", "sqlite"), patch(
-            "app.auth.get_supabase_user_id",
-            return_value=USER_ID,
-        ):
-            with self.assertRaises(HTTPException) as raised:
-                get_dashboard_user(other_user)
-
-        self.assertEqual(raised.exception.status_code, 403)
+        self.assertEqual(get_dashboard_user(other_user), other_user)
 
     def test_auth_status_reports_session_without_static_owner_lookup(self):
         result = main.auth_status(USER)

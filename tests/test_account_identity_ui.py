@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 try:
     from playwright.sync_api import sync_playwright
@@ -63,6 +63,10 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         })
         self.mutations = []
         self.unexpected_requests = []
+        self.months = []
+        self.monthly_transactions = {}
+        self.monthly_requests = []
+        self.dashboard_requests = []
         self.context = self.browser.new_context(service_workers="block")
         self.page = self.context.new_page()
         self.page.route("**/*", self._route)
@@ -99,9 +103,18 @@ class AccountIdentityBrowserTests(unittest.TestCase):
             data = {"authenticated": True}
         elif url.path == "/plaid-items":
             data = self.items
-        elif url.path in {"/months", "/recent-transactions", "/transaction-categories"}:
+        elif url.path == "/months":
+            data = self.months
+        elif url.path in {"/recent-transactions", "/transaction-categories"}:
             data = []
+        elif url.path == "/monthly-transactions":
+            month = parse_qs(url.query).get("month", [""])[0]
+            self.monthly_requests.append(month)
+            data = self.monthly_transactions.get(month, [])
         elif url.path == "/dashboard-data":
+            self.dashboard_requests.append(
+                parse_qs(url.query).get("month", [""])[0]
+            )
             data = {
                 "income": 0, "expenses": 0, "refunds": 0, "net_cash_flow": 0,
                 "categories": [],
@@ -206,6 +219,87 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         dialog = self._open_item(ITEM_IDS[0])
         self.assertIn(ITEM_IDS[0][-8:], dialog.locator("#account-dialog-item-id").inner_text())
         self.assertTrue(dialog.evaluate("(element) => element.scrollWidth <= element.clientWidth"))
+        self.assertTrue(self.page.evaluate(
+            "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+        ))
+
+    def test_monthly_navigation_and_bottom_nav_preserve_selected_month(self):
+        self.months = ["2026-12", "2026-10"]
+        self.monthly_transactions = {
+            "2026-12": [
+                {
+                    "id": "newer",
+                    "item_id": PRODUCTION_ITEM_ID,
+                    "merchant": "Salary",
+                    "amount": -1200,
+                    "date": "2026-12-20",
+                    "plaid_category": "INCOME",
+                    "custom_category": None,
+                    "category": "INCOME",
+                    "account_name": "Everyday Checking",
+                    "account_mask": "1234",
+                    "pending": False,
+                },
+                {
+                    "id": "older",
+                    "item_id": PRODUCTION_ITEM_ID,
+                    "merchant": "Market",
+                    "amount": 42.5,
+                    "date": "2026-12-02",
+                    "plaid_category": "FOOD_AND_DRINK",
+                    "custom_category": "GENERAL_MERCHANDISE",
+                    "category": "GENERAL_MERCHANDISE",
+                    "account_name": "Everyday Checking",
+                    "account_mask": "1234",
+                    "pending": True,
+                },
+            ]
+        }
+        self.page.set_viewport_size({"width": 375, "height": 812})
+        self._open_dashboard()
+
+        select = self.page.locator("#month-select")
+        select.fill("2026-11")
+        select.press("Tab")
+        self.page.locator("#view-all-transactions").click()
+        self.page.locator("#transactions-view").wait_for(state="visible")
+        self.page.get_by_text("No transactions found for November 2026.").wait_for()
+        self.assertEqual(select.input_value(), "2026-11")
+        self.assertTrue(
+            self.page.locator('[data-page="transactions"].active').is_visible()
+        )
+
+        select.fill("2026-12")
+        select.press("Tab")
+        self.page.locator("#monthly-transactions").get_by_text("Salary").wait_for()
+        self.assertEqual(
+            self.page.locator("#monthly-transactions .transaction-row").count(),
+            2,
+        )
+        transaction_text = self.page.locator("#monthly-transactions").inner_text()
+        self.assertIn("Everyday Checking", transaction_text)
+        self.assertIn("GENERAL MERCHANDISE", transaction_text)
+        self.assertIn("Pending", transaction_text)
+        self.assertIn("Income", transaction_text)
+        self.assertIn("Expense", transaction_text)
+
+        self.page.locator('[data-page="dashboard"]').click()
+        self.assertTrue(self.page.locator("#dashboard-view").is_visible())
+        self.assertEqual(select.input_value(), "2026-12")
+        self.page.locator('[data-page="transactions"]').click()
+        self.assertEqual(select.input_value(), "2026-12")
+        self.assertTrue(
+            self.page.locator("#bottom-nav").evaluate(
+                "(element) => getComputedStyle(element).position === 'fixed'"
+            )
+        )
+        self.assertTrue(self.page.evaluate(
+            "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+        ))
+        self.assertEqual(self.monthly_requests[-1], "2026-12")
+
+        self.page.set_viewport_size({"width": 1280, "height": 900})
+        self.assertTrue(self.page.locator("#bottom-nav").is_visible())
         self.assertTrue(self.page.evaluate(
             "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         ))

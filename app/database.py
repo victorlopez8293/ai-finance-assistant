@@ -1,12 +1,107 @@
 import sqlite3
+from uuid import UUID
+
+from app.settings import (
+    PLAID_SYNC_REVISIONS_ENABLED,
+    PLAID_SYNC_TOMBSTONES_ENABLED,
+    SUPABASE_USER_ID,
+)
 
 
 DB_NAME = "finance_assistant.db"
 _ENVIRONMENTS = {"sandbox", "development", "production"}
 
 
+class ReplicaStaleError(Exception):
+    pass
+
+
 def get_connection():
     return sqlite3.connect(DB_NAME)
+
+
+def ensure_replica_fresh(conn, environment):
+    if not PLAID_SYNC_TOMBSTONES_ENABLED:
+        if PLAID_SYNC_REVISIONS_ENABLED:
+            raise ReplicaStaleError("Revision checking requires SQLite replication.")
+        return
+    names = {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('sync_replication_batches', 'sync_transaction_state', "
+            "'sync_replica_environments', 'replica_accounts')"
+        )
+    }
+    if names != {
+        "sync_replication_batches", "sync_transaction_state",
+        "sync_replica_environments", "replica_accounts"
+    }:
+        raise ReplicaStaleError("SQLite replication storage is not initialized.")
+    try:
+        owner_id = str(UUID(SUPABASE_USER_ID))
+    except (TypeError, ValueError, AttributeError) as error:
+        raise ReplicaStaleError("SQLite replica owner is not configured.") from error
+    marker = conn.execute(
+        "SELECT * FROM sync_replica_environments "
+        "WHERE environment = ? AND user_id = ? AND state = 'ready'",
+        (environment, owner_id),
+    ).fetchone()
+    if not marker:
+        raise ReplicaStaleError("SQLite replica requires reconciliation.")
+    if conn.execute(
+        "SELECT 1 FROM sync_replication_batches "
+        "WHERE environment = ? AND state <> 'applied' LIMIT 1",
+        (environment,),
+    ).fetchone():
+        raise ReplicaStaleError("SQLite replication is pending or requires recovery.")
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(sync_replica_environments)")
+        }
+        if "authoritative_revision" not in columns:
+            raise ReplicaStaleError("SQLite replica revision storage is not initialized.")
+        stored_revision = conn.execute(
+            "SELECT authoritative_revision FROM sync_replica_environments "
+            "WHERE environment = ? AND user_id = ?",
+            (environment, owner_id),
+        ).fetchone()[0]
+        from app.supabase_client import (
+            SupabaseNotConfiguredError,
+            SupabaseWriteError,
+            get_transaction_scope_revision,
+        )
+        try:
+            remote_revision = get_transaction_scope_revision(owner_id, environment)
+        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+            raise ReplicaStaleError("SQLite replica revision could not be verified.") from error
+        if stored_revision is None or stored_revision != remote_revision:
+            raise ReplicaStaleError("SQLite replica revision is outdated.")
+
+
+def _active_transaction_filter():
+    if not PLAID_SYNC_TOMBSTONES_ENABLED:
+        return ""
+    return """
+        AND NOT EXISTS (
+            SELECT 1 FROM sync_transaction_state AS sync_state
+            WHERE sync_state.environment = transactions.environment
+              AND sync_state.item_id = transactions.item_id
+              AND sync_state.transaction_id = transactions.id
+              AND sync_state.plaid_removed = 1
+        )
+    """
+
+
+def _begin_dashboard_read(conn, environment, write=False):
+    if PLAID_SYNC_TOMBSTONES_ENABLED or PLAID_SYNC_REVISIONS_ENABLED:
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        ensure_replica_fresh(conn, environment)
+
+
+def _finish_dashboard_read(conn, environment, rows):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        ensure_replica_fresh(conn, environment)
+    return rows
 
 
 def _create_transactions_table(cursor, table_name="transactions"):
@@ -20,6 +115,7 @@ def _create_transactions_table(cursor, table_name="transactions"):
             merchant TEXT,
             amount REAL,
             transaction_date TEXT,
+            currency_code TEXT,
             category TEXT,
             custom_category TEXT,
             excluded_from_dashboard INTEGER NOT NULL DEFAULT 0,
@@ -76,6 +172,11 @@ def _migrate_transactions_table(cursor):
         if "excluded_from_dashboard" in column_names
         else "0"
     )
+    currency_expression = (
+        "currency_code"
+        if "currency_code" in column_names
+        else "NULL"
+    )
     _create_transactions_table(cursor, "transactions_environment_migration")
     cursor.execute(
         f"""
@@ -86,6 +187,7 @@ def _migrate_transactions_table(cursor):
             merchant,
             amount,
             transaction_date,
+            currency_code,
             category,
             custom_category,
             excluded_from_dashboard
@@ -97,6 +199,7 @@ def _migrate_transactions_table(cursor):
             merchant,
             amount,
             transaction_date,
+            {currency_expression},
             category,
             {custom_category_expression},
             {excluded_expression}
@@ -127,6 +230,10 @@ def create_tables():
                 "ALTER TABLE transactions ADD COLUMN "
                 "excluded_from_dashboard INTEGER NOT NULL DEFAULT 0"
             )
+        if "currency_code" not in transaction_columns:
+            cursor.execute(
+                "ALTER TABLE transactions ADD COLUMN currency_code TEXT"
+            )
         cursor.execute(
             """
             CREATE INDEX IF NOT EXISTS transactions_environment_date_idx
@@ -156,6 +263,8 @@ def save_transaction(
     environment="sandbox",
     item_id="legacy-unassigned",
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise ReplicaStaleError("Legacy transaction writes are disabled in revision mode.")
     if environment not in _ENVIRONMENTS:
         raise ValueError("Unsupported transaction environment.")
     if not item_id:
@@ -202,14 +311,16 @@ def save_transaction(
 def get_dashboard_transactions(month=None, environment="sandbox"):
     conn = get_connection()
     try:
+        _begin_dashboard_read(conn, environment)
         cursor = conn.cursor()
         if month:
             cursor.execute(
-                """
+                f"""
                 SELECT amount, category, custom_category
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
+                  {_active_transaction_filter()}
                   AND substr(transaction_date, 1, 7) = ?
                 ORDER BY transaction_date, id
                 """,
@@ -217,16 +328,17 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
             )
         else:
             cursor.execute(
-                """
+                f"""
                 SELECT amount, category, custom_category
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
+                  {_active_transaction_filter()}
                 ORDER BY transaction_date, id
                 """,
                 (environment,),
             )
-        return cursor.fetchall()
+        return _finish_dashboard_read(conn, environment, cursor.fetchall())
     finally:
         conn.close()
 
@@ -234,9 +346,10 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
 def get_recent_transactions(environment="sandbox"):
     conn = get_connection()
     try:
+        _begin_dashboard_read(conn, environment)
         cursor = conn.cursor()
         cursor.execute(
-            """
+            f"""
             SELECT
                 id,
                 item_id,
@@ -248,12 +361,127 @@ def get_recent_transactions(environment="sandbox"):
             FROM transactions
             WHERE environment = ?
               AND excluded_from_dashboard = 0
+              {_active_transaction_filter()}
             ORDER BY transaction_date DESC
             LIMIT 10
             """,
             (environment,),
         )
-        return cursor.fetchall()
+        return _finish_dashboard_read(conn, environment, cursor.fetchall())
+    finally:
+        conn.close()
+
+
+def get_monthly_transactions(month, environment="sandbox"):
+    conn = get_connection()
+    try:
+        _begin_dashboard_read(conn, environment)
+        cursor = conn.cursor()
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            account_fields = (
+                "sync_state.plaid_account_id, "
+                "sync_state.pending"
+            )
+            account_join = """
+                LEFT JOIN sync_transaction_state AS sync_state
+                  ON sync_state.environment = transactions.environment
+                 AND sync_state.item_id = transactions.item_id
+                 AND sync_state.transaction_id = transactions.id
+            """
+        else:
+            account_fields = "NULL, NULL"
+            account_join = ""
+        cursor.execute(
+            f"""
+            SELECT
+                transactions.id,
+                transactions.item_id,
+                transactions.merchant,
+                transactions.amount,
+                transactions.transaction_date,
+                transactions.category,
+                transactions.custom_category,
+                {account_fields}
+            FROM transactions
+            {account_join}
+            WHERE transactions.environment = ?
+              AND transactions.excluded_from_dashboard = 0
+              {_active_transaction_filter()}
+              AND substr(transactions.transaction_date, 1, 7) = ?
+            ORDER BY transactions.transaction_date DESC, transactions.id
+            """,
+            (environment, month),
+        )
+        return _finish_dashboard_read(conn, environment, cursor.fetchall())
+    finally:
+        conn.close()
+
+
+def get_monthly_transaction_context(month, environment="sandbox"):
+    conn = get_connection()
+    try:
+        _begin_dashboard_read(conn, environment)
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            cursor = conn.execute(
+                f"""
+                SELECT
+                    transactions.id,
+                    transactions.item_id,
+                    transactions.amount,
+                    transactions.transaction_date,
+                    transactions.category,
+                    transactions.custom_category,
+                    transactions.currency_code,
+                    sync_state.pending,
+                    sync_state.plaid_account_id,
+                    replica_account.account_relationship_id,
+                    replica_account.account_type,
+                    replica_account.account_subtype,
+                    replica_account.currency_code
+                FROM transactions
+                LEFT JOIN sync_transaction_state AS sync_state
+                  ON sync_state.environment = transactions.environment
+                 AND sync_state.item_id = transactions.item_id
+                 AND sync_state.transaction_id = transactions.id
+                LEFT JOIN replica_accounts AS replica_account
+                  ON replica_account.environment = transactions.environment
+                 AND replica_account.item_id = transactions.item_id
+                 AND replica_account.plaid_account_id = sync_state.plaid_account_id
+                 AND replica_account.user_id = ?
+                WHERE transactions.environment = ?
+                  AND transactions.excluded_from_dashboard = 0
+                  {_active_transaction_filter()}
+                  AND substr(transactions.transaction_date, 1, 7) = ?
+                ORDER BY transactions.transaction_date DESC, transactions.id
+                """,
+                (SUPABASE_USER_ID, environment, month),
+            )
+        else:
+            cursor = conn.execute(
+                """
+                SELECT
+                    id,
+                    item_id,
+                    amount,
+                    transaction_date,
+                    category,
+                    custom_category,
+                    currency_code,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL
+                FROM transactions
+                WHERE environment = ?
+                  AND excluded_from_dashboard = 0
+                  AND substr(transaction_date, 1, 7) = ?
+                ORDER BY transaction_date DESC, id
+                """,
+                (environment, month),
+            )
+        return _finish_dashboard_read(conn, environment, cursor.fetchall())
     finally:
         conn.close()
 
@@ -265,14 +493,16 @@ def get_transactions_by_category(
 ):
     conn = get_connection()
     try:
+        _begin_dashboard_read(conn, environment)
         cursor = conn.cursor()
         if month:
             cursor.execute(
-                """
+                f"""
                 SELECT merchant, amount, transaction_date
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
+                  {_active_transaction_filter()}
                   AND COALESCE(NULLIF(custom_category, ''), category) = ?
                   AND substr(transaction_date, 1, 7) = ?
                 ORDER BY transaction_date DESC
@@ -281,17 +511,18 @@ def get_transactions_by_category(
             )
         else:
             cursor.execute(
-                """
+                f"""
                 SELECT merchant, amount, transaction_date
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
+                  {_active_transaction_filter()}
                   AND COALESCE(NULLIF(custom_category, ''), category) = ?
                 ORDER BY transaction_date DESC
                 """,
                 (environment, category),
             )
-        return cursor.fetchall()
+        return _finish_dashboard_read(conn, environment, cursor.fetchall())
     finally:
         conn.close()
 
@@ -302,6 +533,8 @@ def update_transaction_category(
     category,
     environment="sandbox",
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise ReplicaStaleError("Category edits require the revision-checked remote writer.")
     if environment not in _ENVIRONMENTS:
         raise ValueError("Unsupported transaction environment.")
     if not item_id:
@@ -311,11 +544,13 @@ def update_transaction_category(
 
     conn = get_connection()
     try:
+        _begin_dashboard_read(conn, environment, write=True)
         cursor = conn.execute(
-            """
+            f"""
             UPDATE transactions
             SET custom_category = ?
             WHERE id = ? AND item_id = ? AND environment = ?
+              {_active_transaction_filter()}
             """,
             (category, transaction_id, item_id, environment),
         )
@@ -333,6 +568,8 @@ def reset_transaction_category(
     item_id,
     environment="sandbox",
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise ReplicaStaleError("Category edits require the revision-checked remote writer.")
     if environment not in _ENVIRONMENTS:
         raise ValueError("Unsupported transaction environment.")
     if not item_id:
@@ -340,11 +577,13 @@ def reset_transaction_category(
 
     conn = get_connection()
     try:
+        _begin_dashboard_read(conn, environment, write=True)
         cursor = conn.execute(
-            """
+            f"""
             UPDATE transactions
             SET custom_category = NULL
             WHERE id = ? AND item_id = ? AND environment = ?
+              {_active_transaction_filter()}
             """,
             (transaction_id, item_id, environment),
         )
@@ -360,17 +599,21 @@ def reset_transaction_category(
 def get_available_months(environment="sandbox"):
     conn = get_connection()
     try:
+        _begin_dashboard_read(conn, environment)
         cursor = conn.cursor()
         cursor.execute(
-            """
+            f"""
             SELECT DISTINCT substr(transaction_date, 1, 7)
             FROM transactions
             WHERE environment = ?
               AND excluded_from_dashboard = 0
+              {_active_transaction_filter()}
             ORDER BY 1 DESC
             """,
             (environment,),
         )
-        return [row[0] for row in cursor.fetchall()]
+        return [
+            row[0] for row in _finish_dashboard_read(conn, environment, cursor.fetchall())
+        ]
     finally:
         conn.close()

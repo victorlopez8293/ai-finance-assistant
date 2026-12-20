@@ -137,7 +137,9 @@ def list_plaid_items(user_id, environment=None):
             "accounts",
             get_supabase_client()
             .table("accounts")
-            .select("id,name,mask,type,subtype,is_active")
+            .select(
+                "id,plaid_account_id,name,official_name,mask,type,subtype,is_active"
+            )
             .eq("user_id", user_id)
             .eq("item_id", item["id"]),
         )
@@ -148,7 +150,9 @@ def list_plaid_items(user_id, environment=None):
         item["accounts"] = [
             {
                 "id": account["id"],
+                "plaid_account_id": account.get("plaid_account_id"),
                 "name": account.get("name"),
+                "official_name": account.get("official_name"),
                 "mask": (
                     account["mask"]
                     if isinstance(account.get("mask"), str)

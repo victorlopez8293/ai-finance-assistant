@@ -55,3 +55,9 @@ DASHBOARD_DATA_SOURCE = (
     os.getenv("DASHBOARD_DATA_SOURCE", "supabase").strip().lower()
     or "supabase"
 )
+PLAID_SYNC_TOMBSTONES_ENABLED = (
+    os.getenv("PLAID_SYNC_TOMBSTONES_ENABLED", "").strip().lower() == "true"
+)
+PLAID_SYNC_REVISIONS_ENABLED = (
+    os.getenv("PLAID_SYNC_REVISIONS_ENABLED", "").strip().lower() == "true"
+)

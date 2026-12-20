@@ -162,11 +162,12 @@ def remove_item(access_token, environment="sandbox"):
     return response.to_dict()
 
 
-def get_transactions(access_token, environment="sandbox"):
+def get_transactions(access_token, environment="sandbox", cursor=None):
 
-    request = TransactionsSyncRequest(
-        access_token=access_token
-    )
+    request_fields = {"access_token": access_token}
+    if cursor is not None:
+        request_fields["cursor"] = cursor
+    request = TransactionsSyncRequest(**request_fields)
 
     response = get_plaid_client(environment).transactions_sync(request)
 

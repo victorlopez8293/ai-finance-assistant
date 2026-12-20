@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>AI Finance Assistant</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
@@ -20,9 +20,14 @@
             box-sizing: border-box;
         }
 
+        html {
+            scroll-behavior: smooth;
+        }
+
         body {
             margin: 0;
-            padding: 48px 24px 64px;
+            min-height: 100vh;
+            padding: 48px 24px calc(112px + env(safe-area-inset-bottom));
         }
 
         main {
@@ -58,7 +63,13 @@
             font-size: .9rem;
         }
 
-        select {
+        .month-control input[type="month"] {
+            min-width: 0;
+            width: 180px;
+        }
+
+        select,
+        input[type="month"] {
             border: 1px solid #dfe5e0;
             border-radius: 10px;
             background: #fff;
@@ -601,6 +612,35 @@
             margin-bottom: 12px;
         }
 
+        .recent-details summary {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            list-style: none;
+        }
+
+        .recent-details summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .view-all-button {
+            border: 0;
+            border-radius: 9px;
+            padding: 7px 10px;
+            background: #e9efeb;
+            color: #315c4b;
+            font: inherit;
+            font-size: .82rem;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .view-all-button:focus-visible {
+            outline: 3px solid #9bb9a5;
+            outline-offset: 2px;
+        }
+
         .error-state {
             color: #a63c36;
         }
@@ -777,15 +817,151 @@
             font-size: .74rem;
         }
 
+        .transactions-page {
+            display: grid;
+            gap: 18px;
+        }
+
+        .transactions-page-header {
+            display: grid;
+            gap: 5px;
+        }
+
+        .transactions-page-header h2 {
+            font-size: 1.25rem;
+            letter-spacing: -.03em;
+        }
+
+        .transactions-period {
+            color: #728078;
+            font-size: .9rem;
+        }
+
+        .monthly-transactions-list {
+            display: grid;
+            gap: 18px;
+        }
+
+        .transaction-date-group {
+            display: grid;
+            gap: 2px;
+        }
+
+        .transaction-date-heading {
+            margin: 0;
+            padding: 8px 0;
+            color: #536159;
+            font-size: .78rem;
+            font-weight: 650;
+            letter-spacing: .09em;
+            text-transform: uppercase;
+        }
+
+        .monthly-transaction-row {
+            align-items: flex-start;
+            padding: 14px 16px;
+            border: 1px solid #e8ece8;
+            border-radius: 13px;
+            background: #fff;
+        }
+
+        .monthly-transaction-row + .monthly-transaction-row {
+            margin-top: 8px;
+        }
+
+        .transaction-meta {
+            margin-top: 5px;
+            color: #728078;
+            font-size: .82rem;
+            line-height: 1.35;
+        }
+
+        .transaction-pending {
+            display: inline-block;
+            margin-left: 7px;
+            padding: 2px 6px;
+            border-radius: 999px;
+            background: #f3eadb;
+            color: #805b20;
+            font-size: .7rem;
+            font-weight: 650;
+            vertical-align: 1px;
+        }
+
+        .bottom-nav {
+            position: fixed;
+            z-index: 30;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+            border-top: 1px solid #dfe5e0;
+            background: rgba(255, 255, 255, .96);
+            box-shadow: 0 -8px 24px rgba(27, 49, 38, .08);
+            backdrop-filter: blur(14px);
+        }
+
+        .bottom-nav-inner {
+            display: grid;
+            width: min(100%, 560px);
+            margin: 0 auto;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .bottom-nav-button {
+            display: flex;
+            min-height: 54px;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            border: 0;
+            border-radius: 12px;
+            background: transparent;
+            color: #728078;
+            font: inherit;
+            font-size: .82rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .bottom-nav-button svg {
+            width: 22px;
+            height: 22px;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            fill: none;
+        }
+
+        .bottom-nav-button.active {
+            background: #e9f0eb;
+            color: #315c4b;
+        }
+
+        .bottom-nav-button:focus-visible {
+            outline: 3px solid #9bb9a5;
+            outline-offset: 2px;
+        }
+
         @media (max-width: 560px) {
             body {
-                padding: 20px 14px 36px;
+                padding: 20px 14px calc(106px + env(safe-area-inset-bottom));
             }
 
             .page-header {
                 align-items: flex-start;
                 flex-direction: column;
                 margin-bottom: 24px;
+            }
+
+            .month-control {
+                display: grid;
+                width: 100%;
+                grid-template-columns: auto minmax(0, 1fr) auto;
+            }
+
+            .month-control input[type="month"] {
+                width: 100%;
             }
 
             .bank-connections {
@@ -864,6 +1040,15 @@
             .transaction-category-select {
                 max-width: 150px;
             }
+
+            .monthly-transaction-row {
+                padding: 13px 12px;
+            }
+
+            .bottom-nav {
+                padding-right: 10px;
+                padding-left: 10px;
+            }
         }
     </style>
 </head>
@@ -891,12 +1076,13 @@
                 <h1>AI Finance Assistant</h1>
                 <div class="month-control">
                     <label for="month-select">Month</label>
-                    <select id="month-select" aria-label="Select spending month"></select>
+                    <input id="month-select" type="month" aria-label="Select spending month">
                     <button id="sign-out" class="sign-out-button" type="button">Sign out</button>
                 </div>
             </header>
             <p id="dashboard-auth-message" class="auth-message" aria-live="polite"></p>
 
+            <div id="dashboard-view">
             <section class="bank-connections" aria-labelledby="banks-heading">
                 <div class="bank-connections-header">
                     <h2 id="banks-heading" class="section-heading">Connected Accounts</h2>
@@ -982,11 +1168,46 @@
             </section>
 
             <details class="recent-details">
-                <summary>Recent transactions</summary>
+                <summary>
+                    <span>Recent transactions</span>
+                    <button id="view-all-transactions" class="view-all-button" type="button">
+                        View All
+                    </button>
+                </summary>
                 <div id="recent-transactions" class="transaction-list"></div>
             </details>
+            </div>
+
+            <section id="transactions-view" class="transactions-page" hidden aria-labelledby="transactions-heading">
+                <div class="transactions-page-header">
+                    <h2 id="transactions-heading">Transactions</h2>
+                    <p id="transactions-period" class="transactions-period"></p>
+                </div>
+                <p id="transactions-message" class="auth-message" aria-live="polite"></p>
+                <div id="monthly-transactions" class="monthly-transactions-list" aria-live="polite"></div>
+            </section>
         </div>
     </main>
+
+    <nav id="bottom-nav" class="bottom-nav" aria-label="Primary navigation" hidden>
+        <div class="bottom-nav-inner">
+            <button class="bottom-nav-button active" type="button" data-page="dashboard" aria-current="page">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 10.5 12 4l8 6.5V20H14v-6h-4v6H4z"/>
+                </svg>
+                <span>Dashboard</span>
+            </button>
+            <button class="bottom-nav-button" type="button" data-page="transactions">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h16"/>
+                    <circle cx="8" cy="6" r="1"/>
+                    <circle cx="8" cy="12" r="1"/>
+                    <circle cx="8" cy="18" r="1"/>
+                </svg>
+                <span>Transactions</span>
+            </button>
+        </div>
+    </nav>
 
     <dialog id="account-dialog" aria-labelledby="account-dialog-title" aria-describedby="account-dialog-detail account-dialog-status account-dialog-item-id">
         <div class="dialog-content">
@@ -1040,6 +1261,8 @@
         let selectedSummaryMode = 'expenses';
         let latestDashboardSummary = null;
         let dashboardRequestVersion = 0;
+        let transactionsRequestVersion = 0;
+        let selectedPage = 'dashboard';
         let accessToken = null;
         let activeUserId = null;
         let supabaseClient = null;
@@ -1048,6 +1271,9 @@
 
         const loginPanel = document.getElementById('login-panel');
         const dashboardPanel = document.getElementById('dashboard-panel');
+        const dashboardView = document.getElementById('dashboard-view');
+        const transactionsView = document.getElementById('transactions-view');
+        const bottomNav = document.getElementById('bottom-nav');
         const loginButton = document.getElementById('login-button');
         const connectBankButton = document.getElementById('connect-bank-button');
         const authMessage = document.getElementById('auth-message');
@@ -1365,7 +1591,10 @@
             await loadMonths();
             await Promise.all([
                 loadDashboard(),
-                loadRecentTransactions()
+                loadRecentTransactions(),
+                selectedPage === 'transactions'
+                    ? loadMonthlyTransactions()
+                    : Promise.resolve()
             ]);
             return itemListLoaded;
         }
@@ -1686,6 +1915,20 @@
             );
         }
 
+        function localCurrentMonth() {
+            const now = new Date();
+            return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        }
+
+        function selectedMonthStorageKey() {
+            return `ollidash:selected-month:${activeUserId || 'anonymous'}`;
+        }
+
+        function setCurrentMonth(month) {
+            currentMonth = month;
+            sessionStorage.setItem(selectedMonthStorageKey(), month);
+        }
+
         function updateDashboardViewLabel() {
             const modeLabels = {
                 income: 'Income',
@@ -1701,28 +1944,28 @@
         async function loadMonths() {
             const months = await fetchJson('/months');
             const select = document.getElementById('month-select');
-            select.replaceChildren();
-
-            if (months.length === 0) {
-                const option = document.createElement('option');
-                option.value = '';
-                option.textContent = 'No months yet';
-                select.append(option);
-                currentMonth = '';
-            } else {
-                months.forEach(month => {
-                    const option = document.createElement('option');
-                    option.value = month;
-                    option.textContent = formatMonth(month);
-                    select.append(option);
-                });
-                currentMonth = months.includes(currentMonth) ? currentMonth : months[0];
-                select.value = currentMonth;
-            }
+            const availableMonths = Array.isArray(months)
+                ? months.filter(month => /^\d{4}-\d{2}$/.test(month))
+                : [];
+            const rememberedMonth = sessionStorage.getItem(selectedMonthStorageKey());
+            const preferredMonth = /^\d{4}-\d{2}$/.test(currentMonth)
+                ? currentMonth
+                : /^\d{4}-\d{2}$/.test(rememberedMonth || '')
+                    ? rememberedMonth
+                    : availableMonths[0] || localCurrentMonth();
+            setCurrentMonth(preferredMonth);
+            select.value = currentMonth;
 
             select.onchange = () => {
-                currentMonth = select.value;
-                loadDashboard();
+                if (!/^\d{4}-\d{2}$/.test(select.value)) {
+                    select.value = currentMonth;
+                    return;
+                }
+                setCurrentMonth(select.value);
+                void loadDashboard();
+                if (selectedPage === 'transactions') {
+                    void loadMonthlyTransactions();
+                }
             };
         }
 
@@ -1925,7 +2168,8 @@
             container,
             data,
             emptyMessage,
-            allowCategoryEdits = false
+            allowCategoryEdits = false,
+            showMonthlyDetails = false
         ) {
             container.replaceChildren();
 
@@ -1939,16 +2183,37 @@
 
             data.forEach(item => {
                 const row = document.createElement('div');
-                row.className = 'transaction-row';
+                row.className = `transaction-row${
+                    showMonthlyDetails ? ' monthly-transaction-row' : ''
+                }`;
 
                 const details = document.createElement('div');
                 const merchant = document.createElement('p');
                 merchant.className = 'transaction-merchant';
                 merchant.textContent = item.merchant || 'Unknown merchant';
-                const date = document.createElement('p');
-                date.className = 'transaction-date';
-                date.textContent = item.date;
-                details.append(merchant, date);
+                details.append(merchant);
+                if (item.pending && showMonthlyDetails) {
+                    const pending = document.createElement('span');
+                    pending.className = 'transaction-pending';
+                    pending.textContent = 'Pending';
+                    merchant.append(pending);
+                }
+                if (showMonthlyDetails) {
+                    const metadata = document.createElement('p');
+                    metadata.className = 'transaction-meta';
+                    const category = (item.category || item.plaid_category || 'Unknown')
+                        .replaceAll('_', ' ');
+                    const account = item.account_name
+                        || (item.account_mask ? `Account ending ${item.account_mask}` : null)
+                        || 'Account unavailable';
+                    metadata.textContent = `${category} · ${account}`;
+                    details.append(metadata);
+                } else {
+                    const date = document.createElement('p');
+                    date.className = 'transaction-date';
+                    date.textContent = item.date;
+                    details.append(date);
+                }
 
                 const amountDetails = document.createElement('div');
                 amountDetails.className = 'transaction-amount-details';
@@ -1956,10 +2221,19 @@
                 amount.className = 'transaction-amount';
                 amount.textContent = currency.format(item.amount);
                 amountDetails.append(amount);
-                if (allowCategoryEdits && item.amount < 0) {
+                if (showMonthlyDetails || (allowCategoryEdits && item.amount < 0)) {
                     const flowType = document.createElement('span');
                     flowType.className = 'transaction-flow-type';
-                    flowType.textContent = item.category === 'INCOME' ? 'Income' : 'Refund';
+                    const category = item.category || item.plaid_category;
+                    flowType.textContent = (
+                        category === 'TRANSFER_IN' || category === 'TRANSFER_OUT'
+                            ? 'Transfer'
+                            : item.amount === 0
+                                ? 'Neutral'
+                                : item.amount < 0
+                                    ? category === 'INCOME' ? 'Income' : 'Refund'
+                                    : 'Expense'
+                    );
                     amountDetails.append(flowType);
                 }
 
@@ -2020,6 +2294,10 @@
                             const itemQuery = new URLSearchParams({
                                 item_id: item.item_id
                             });
+                            if (Number.isInteger(item.category_revision)) {
+                                itemQuery.set('expected_revision', item.category_revision);
+                                itemQuery.set('operation_id', crypto.randomUUID());
+                            }
                             const reset = selectedCategory === '__reset_to_plaid__';
                             await fetchJson(
                                 `/transactions/${encodeURIComponent(item.id)}/category?${itemQuery}`,
@@ -2051,6 +2329,90 @@
                 }
                 container.append(row);
             });
+        }
+
+        function formatTransactionDate(date) {
+            return new Date(`${date}T00:00:00`).toLocaleDateString(
+                'en-US',
+                { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }
+            );
+        }
+
+        function renderMonthlyTransactionGroups(data) {
+            const container = document.getElementById('monthly-transactions');
+            container.replaceChildren();
+            if (data.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'empty-state';
+                empty.textContent = `No transactions found for ${formatMonth(currentMonth)}.`;
+                container.append(empty);
+                return;
+            }
+
+            const groups = new Map();
+            data.forEach(item => {
+                if (!groups.has(item.date)) {
+                    groups.set(item.date, []);
+                }
+                groups.get(item.date).push(item);
+            });
+            groups.forEach((items, date) => {
+                const group = document.createElement('section');
+                group.className = 'transaction-date-group';
+                const heading = document.createElement('h3');
+                heading.className = 'transaction-date-heading';
+                heading.textContent = formatTransactionDate(date);
+                const list = document.createElement('div');
+                renderTransactionRows(
+                    list,
+                    items,
+                    'No transactions found for this date.',
+                    false,
+                    true
+                );
+                group.append(heading, list);
+                container.append(group);
+            });
+        }
+
+        async function loadMonthlyTransactions() {
+            const requestVersion = ++transactionsRequestVersion;
+            const requestedMonth = currentMonth;
+            const container = document.getElementById('monthly-transactions');
+            const message = document.getElementById('transactions-message');
+            message.textContent = '';
+            document.getElementById('transactions-period').textContent = formatMonth(
+                requestedMonth
+            );
+            container.replaceChildren();
+            const loading = document.createElement('p');
+            loading.className = 'empty-state';
+            loading.textContent = 'Loading transactions...';
+            container.append(loading);
+
+            try {
+                const data = await fetchJson(
+                    `/monthly-transactions?${
+                        new URLSearchParams({ month: requestedMonth })
+                    }`
+                );
+                if (requestVersion !== transactionsRequestVersion) {
+                    return;
+                }
+                if (!Array.isArray(data)) {
+                    throw new Error('The transaction response was invalid.');
+                }
+                renderMonthlyTransactionGroups(data);
+            } catch (error) {
+                if (requestVersion !== transactionsRequestVersion) {
+                    return;
+                }
+                container.replaceChildren();
+                const errorState = document.createElement('p');
+                errorState.className = 'error-state';
+                errorState.textContent = error.message;
+                container.append(errorState);
+            }
         }
 
         async function loadRecentTransactions() {
@@ -2174,6 +2536,54 @@
             }
         }
 
+        function pageFromLocation() {
+            return window.location.hash === '#/transactions'
+                ? 'transactions'
+                : 'dashboard';
+        }
+
+        function renderActivePage() {
+            selectedPage = pageFromLocation();
+            const showTransactions = selectedPage === 'transactions';
+            dashboardView.hidden = showTransactions;
+            transactionsView.hidden = !showTransactions;
+            document.querySelectorAll('[data-page]').forEach(button => {
+                const active = button.dataset.page === selectedPage;
+                button.classList.toggle('active', active);
+                if (active) {
+                    button.setAttribute('aria-current', 'page');
+                } else {
+                    button.removeAttribute('aria-current');
+                }
+            });
+            if (showTransactions && activeUserId) {
+                void loadMonthlyTransactions();
+            }
+        }
+
+        function navigateToPage(page) {
+            const nextHash = page === 'transactions' ? '#/transactions' : '';
+            if (window.location.hash === nextHash) {
+                renderActivePage();
+            } else {
+                window.location.hash = nextHash;
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        window.addEventListener('hashchange', renderActivePage);
+        document.querySelectorAll('[data-page]').forEach(button => {
+            button.addEventListener('click', () => navigateToPage(button.dataset.page));
+        });
+        document.getElementById('view-all-transactions').addEventListener(
+            'click',
+            event => {
+                event.preventDefault();
+                event.stopPropagation();
+                navigateToPage('transactions');
+            }
+        );
+
         document.getElementById('close-dialog').addEventListener('click', () => {
             document.getElementById('category-dialog').close();
         });
@@ -2204,12 +2614,14 @@
                 accessToken = null;
                 activeUserId = null;
                 dashboardRequestVersion += 1;
+                transactionsRequestVersion += 1;
                 plaidItemsContainer.replaceChildren();
                 const accountDialog = document.getElementById('account-dialog');
                 if (accountDialog.open) {
                     accountDialog.close();
                 }
                 dashboardPanel.hidden = true;
+                bottomNav.hidden = true;
                 loginPanel.hidden = false;
                 return;
             }
@@ -2228,22 +2640,27 @@
 
                 if (activeUserId !== userId) {
                     dashboardRequestVersion += 1;
+                    transactionsRequestVersion += 1;
+                    currentMonth = '';
                     plaidItemsContainer.replaceChildren();
                     closeAccountDetails();
                 }
                 activeUserId = userId;
                 loginPanel.hidden = true;
                 dashboardPanel.hidden = false;
+                bottomNav.hidden = false;
                 setAuthMessage('');
                 setDashboardMessage('');
                 await loadPlaidItems();
                 await loadMonths();
                 await loadDashboard();
                 await loadRecentTransactions();
+                renderActivePage();
             } catch (error) {
                 accessToken = null;
                 activeUserId = null;
                 dashboardPanel.hidden = true;
+                bottomNav.hidden = true;
                 loginPanel.hidden = false;
                 setAuthMessage(error.message);
             }

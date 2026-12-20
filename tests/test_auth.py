@@ -243,6 +243,14 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         dashboard_read.assert_not_called()
 
+    def test_monthly_transactions_route_rejects_unauthenticated_requests(self):
+        client = TestClient(main.app)
+        with patch.object(main, "get_monthly_transactions") as transaction_read:
+            response = client.get("/monthly-transactions?month=2026-12")
+
+        self.assertEqual(response.status_code, 401)
+        transaction_read.assert_not_called()
+
     def test_authenticated_dashboard_request_preserves_route_response(self):
         client = TestClient(main.app)
         main.app.dependency_overrides[get_dashboard_user] = lambda: USER

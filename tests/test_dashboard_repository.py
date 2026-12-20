@@ -12,9 +12,12 @@ from app.dashboard_repository import (
     DashboardReadError,
     get_available_months,
     get_dashboard_data,
+    get_monthly_transaction_context,
+    get_monthly_transactions,
     get_recent_transactions,
     get_supabase_available_months,
     get_supabase_dashboard_data,
+    get_supabase_monthly_transactions,
     get_supabase_transactions_by_category,
     get_transactions_by_category,
 )
@@ -751,6 +754,184 @@ class DashboardRepositoryTests(unittest.TestCase):
 
         self.assertEqual(result, ["2026-12", "2026-10"])
 
+    def test_monthly_transactions_include_account_and_override_and_paginate(self):
+        rows = [
+            {
+                "plaid_transaction_id": f"transaction-{index}",
+                "item_id": "item-1",
+                "merchant": "Market",
+                "amount": Decimal("12.34"),
+                "transaction_date": "2026-12-10",
+                "category": "FOOD_AND_DRINK",
+                "custom_category": "TRAVEL",
+                "pending": False,
+                "accounts": {
+                    "plaid_account_id": "account-1",
+                    "name": "Checking",
+                    "official_name": "Everyday Checking",
+                    "mask": "1234",
+                },
+            }
+            for index in range(1001)
+        ]
+        query = RecentTransactionsQuery(rows=rows)
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            result = get_supabase_monthly_transactions(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        self.assertEqual(len(result), 1001)
+        self.assertEqual(
+            result[0],
+            {
+                "id": "transaction-0",
+                "item_id": "item-1",
+                "merchant": "Market",
+                "amount": 12.34,
+                "date": "2026-12-10",
+                "plaid_category": "FOOD_AND_DRINK",
+                "custom_category": "TRAVEL",
+                "category": "TRAVEL",
+                "account_id": "account-1",
+                "account_name": "Everyday Checking",
+                "account_mask": "1234",
+                "pending": False,
+            },
+        )
+        self.assertEqual(
+            query.date_filters,
+            [
+                ("gte", "transaction_date", "2026-12-01"),
+                ("lt", "transaction_date", "2027-01-01"),
+            ],
+        )
+        self.assertEqual(
+            query.ordering,
+            [("transaction_date", True), ("id", False)],
+        )
+        self.assertEqual(query.range_calls, [(0, 999), (1000, 1999)])
+
+    def test_monthly_transactions_empty_month_returns_empty_list(self):
+        query = RecentTransactionsQuery()
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=RecentTransactionsClient(query),
+        ):
+            self.assertEqual(
+                get_supabase_monthly_transactions(
+                    USER_ID,
+                    USER.access_token,
+                    "2026-11",
+                ),
+                [],
+            )
+
+    def test_monthly_transactions_use_selected_data_source(self):
+        rows = [
+            (
+                "transaction-1",
+                "item-1",
+                "Market",
+                12.34,
+                "2026-12-10",
+                "FOOD_AND_DRINK",
+                "TRAVEL",
+                "account-1",
+                0,
+            )
+        ]
+        with patch(
+            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
+            "sqlite",
+        ), patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV",
+            "sandbox",
+        ), patch(
+            "app.dashboard_repository.get_sqlite_monthly_transactions",
+            return_value=rows,
+        ) as sqlite_read, patch(
+            "app.dashboard_repository.get_supabase_monthly_transactions"
+        ) as supabase_read:
+            result = get_monthly_transactions(USER, "2026-12")
+
+        self.assertEqual(result[0]["category"], "TRAVEL")
+        self.assertEqual(result[0]["account_id"], "account-1")
+        sqlite_read.assert_called_once_with("2026-12", environment="sandbox")
+        supabase_read.assert_not_called()
+
+    def test_supabase_and_sqlite_context_contracts_match(self):
+        supabase_query = RecentTransactionsQuery(rows=[
+            {
+                "plaid_transaction_id": "transaction-1",
+                "item_id": "item-1",
+                "amount": Decimal("12.34"),
+                "transaction_date": "2026-12-10",
+                "category": "FOOD_AND_DRINK",
+                "custom_category": "TRAVEL",
+                "currency_code": "USD",
+                "pending": False,
+                "accounts": {
+                    "id": "account-row-1",
+                    "plaid_account_id": "account-1",
+                    "type": "credit",
+                    "subtype": "credit card",
+                    "currency_code": "USD",
+                },
+            }
+        ])
+        sqlite_row = (
+            "transaction-1",
+            "item-1",
+            12.34,
+            "2026-12-10",
+            "FOOD_AND_DRINK",
+            "TRAVEL",
+            "USD",
+            0,
+            "account-1",
+            "account-row-1",
+            "credit",
+            "credit card",
+            "USD",
+        )
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=RecentTransactionsClient(supabase_query),
+        ):
+            from app.dashboard_repository import (
+                get_supabase_monthly_transaction_context,
+            )
+            supabase_result = get_supabase_monthly_transaction_context(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        with patch(
+            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
+            "sqlite",
+        ), patch(
+            "app.dashboard_repository.get_sqlite_monthly_transaction_context",
+            return_value=[sqlite_row],
+        ):
+            sqlite_result = get_monthly_transaction_context(USER, "2026-12")
+
+        self.assertEqual(supabase_result, sqlite_result)
+        self.assertEqual(supabase_result[0]["display_category"], "TRAVEL")
+        self.assertIn(
+            "accounts!transactions_account_item_owner_fk("
+            "id,plaid_account_id,type,subtype,currency_code)",
+            supabase_query.selected_fields,
+        )
+
     def test_supabase_reads_paginate_beyond_postgrest_page_size(self):
         query = RecentTransactionsQuery(
             rows=[
@@ -958,6 +1139,46 @@ class DashboardRepositoryTests(unittest.TestCase):
             return_value=["2026-12", "2026-11"],
         ):
             self.assertEqual(main.months(USER), ["2026-12", "2026-11"])
+
+    def test_monthly_transactions_route_preserves_account_names(self):
+        with patch.object(
+            main,
+            "get_monthly_transactions",
+            return_value=[
+                {
+                    "id": "transaction-1",
+                    "item_id": "item-1",
+                    "merchant": "Market",
+                    "amount": 12.34,
+                    "date": "2026-12-10",
+                    "plaid_category": "FOOD_AND_DRINK",
+                    "custom_category": "TRAVEL",
+                    "category": "TRAVEL",
+                    "account_id": "account-1",
+                    "account_name": None,
+                    "account_mask": None,
+                    "pending": False,
+                }
+            ],
+        ), patch.object(
+            main,
+            "list_plaid_items",
+            return_value=[
+                {
+                    "id": "item-1",
+                    "accounts": [
+                        {
+                            "plaid_account_id": "account-1",
+                            "name": "Checking",
+                            "official_name": "Everyday Checking",
+                        }
+                    ],
+                }
+            ],
+        ):
+            result = main.monthly_transactions("2026-12", USER)
+
+        self.assertEqual(result[0]["account_name"], "Everyday Checking")
 
     def test_dashboard_routes_return_service_unavailable_on_supabase_error(self):
         with patch.object(

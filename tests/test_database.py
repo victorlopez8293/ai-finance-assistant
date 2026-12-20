@@ -9,6 +9,8 @@ from app.database import (
     create_tables,
     get_available_months,
     get_dashboard_transactions,
+    get_monthly_transaction_context,
+    get_monthly_transactions,
     get_recent_transactions,
     reset_transaction_category,
     get_transactions_by_category,
@@ -373,6 +375,143 @@ class DatabaseEnvironmentTests(unittest.TestCase):
         self.assertEqual(
             get_dashboard_transactions(environment="production"),
             [(12.5, "FOOD_AND_DRINK", None)],
+        )
+
+    def test_monthly_transactions_return_all_rows_newest_first(self):
+        create_tables()
+        save_transaction(
+            "older",
+            "Older merchant",
+            5.0,
+            "2026-12-01",
+            "GENERAL_MERCHANDISE",
+            environment="production",
+            item_id="item-1",
+        )
+        save_transaction(
+            "newer",
+            "Newer merchant",
+            -10.0,
+            "2026-12-20",
+            "INCOME",
+            environment="production",
+            item_id="item-1",
+        )
+        save_transaction(
+            "other-month",
+            "Other month",
+            2.0,
+            "2026-11-30",
+            "FOOD_AND_DRINK",
+            environment="production",
+            item_id="item-1",
+        )
+        update_transaction_category(
+            "older",
+            "item-1",
+            "TRAVEL",
+            environment="production",
+        )
+
+        self.assertEqual(
+            get_monthly_transactions("2026-12", environment="production"),
+            [
+                (
+                    "newer",
+                    "item-1",
+                    "Newer merchant",
+                    -10.0,
+                    "2026-12-20",
+                    "INCOME",
+                    None,
+                    None,
+                    None,
+                ),
+                (
+                    "older",
+                    "item-1",
+                    "Older merchant",
+                    5.0,
+                    "2026-12-01",
+                    "GENERAL_MERCHANDISE",
+                    "TRAVEL",
+                    None,
+                    None,
+                ),
+            ],
+        )
+        self.assertEqual(
+            get_monthly_transactions("2026-10", environment="production"),
+            [],
+        )
+
+    def test_schema_upgrade_adds_nullable_currency_and_is_idempotent(self):
+        connection = sqlite3.connect(self.database_path)
+        connection.execute(
+            """
+            CREATE TABLE transactions (
+                id TEXT PRIMARY KEY,
+                merchant TEXT,
+                amount REAL,
+                transaction_date TEXT,
+                category TEXT
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO transactions (id, merchant, amount, transaction_date, category)
+            VALUES ('legacy', 'Legacy', 10, '2026-12-01', 'FOOD_AND_DRINK')
+            """
+        )
+        connection.commit()
+        connection.close()
+
+        create_tables()
+        create_tables()
+
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(transactions)")
+            }
+            row = connection.execute(
+                "SELECT id, currency_code, custom_category "
+                "FROM transactions WHERE id = 'legacy'"
+            ).fetchone()
+
+        self.assertIn("currency_code", columns)
+        self.assertEqual(row, ("legacy", None, None))
+
+    def test_transaction_context_keeps_missing_metadata_nullable(self):
+        create_tables()
+        save_transaction(
+            "legacy",
+            "Legacy",
+            10,
+            "2026-12-01",
+            "FOOD_AND_DRINK",
+            item_id="item-1",
+        )
+
+        self.assertEqual(
+            get_monthly_transaction_context("2026-12"),
+            [
+                (
+                    "legacy",
+                    "item-1",
+                    10.0,
+                    "2026-12-01",
+                    "FOOD_AND_DRINK",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            ],
         )
 
 

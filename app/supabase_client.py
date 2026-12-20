@@ -1,10 +1,13 @@
+from datetime import date
 from functools import lru_cache
 from httpx import HTTPError as HttpxError
 from postgrest.exceptions import APIError
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.settings import (
     DASHBOARD_PLAID_ENV,
+    PLAID_SYNC_REVISIONS_ENABLED,
+    PLAID_SYNC_TOMBSTONES_ENABLED,
     SUPABASE_ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY,
     SUPABASE_URL,
@@ -21,6 +24,10 @@ class SupabaseConnectionError(Exception):
 
 
 class SupabaseWriteError(Exception):
+    pass
+
+
+class SupabaseCategoryConflictError(SupabaseWriteError):
     pass
 
 
@@ -182,6 +189,8 @@ def upsert_supabase_transaction(
     account_id,
     transaction,
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise SupabaseWriteError("Legacy transaction writes are disabled in revision mode.")
     required_fields = (
         "transaction_id",
         "amount",
@@ -219,6 +228,113 @@ def upsert_supabase_transaction(
     _get_row_id(response, "transaction upsert")
 
 
+def normalize_transaction_batch(batch):
+    def transaction_payload(transaction):
+        payload = {
+            field: transaction[field]
+            for field in ("transaction_id", "account_id", "amount", "date", "pending")
+        }
+        if isinstance(payload["date"], date):
+            payload["date"] = payload["date"].isoformat()
+        for field in ("merchant_name", "iso_currency_code", "pending_transaction_id"):
+            if field in transaction:
+                payload[field] = transaction[field]
+        category = transaction.get("personal_finance_category")
+        if category is not None:
+            payload["personal_finance_category"] = {"primary": category.get("primary")}
+        return payload
+
+    return {
+        "next_cursor": batch["next_cursor"],
+        "added": [transaction_payload(row) for row in batch["added"]],
+        "modified": [transaction_payload(row) for row in batch["modified"]],
+        "removed": [{"transaction_id": row["transaction_id"]} for row in batch["removed"]],
+    }
+
+
+def apply_supabase_transaction_batch(
+    batch_id,
+    user_id,
+    item_id,
+    environment,
+    expected_cursor,
+    batch,
+):
+    normalized = normalize_transaction_batch(batch)
+    response = _execute(
+        get_supabase_client().rpc(
+            "apply_plaid_sync_batch",
+            {
+                "p_batch_id": batch_id,
+                "p_user_id": user_id,
+                "p_item_id": item_id,
+                "p_environment": environment,
+                "p_expected_cursor": expected_cursor,
+                "p_next_cursor": normalized["next_cursor"],
+                "p_added": normalized["added"],
+                "p_modified": normalized["modified"],
+                "p_removed": normalized["removed"],
+            },
+        ),
+        "transaction batch",
+    )
+    if response.data != "applied":
+        raise SupabaseWriteError("Supabase returned an invalid transaction batch result.")
+
+
+def get_sqlite_replica_snapshot(user_id, environment):
+    response = _execute(
+        get_supabase_client().rpc("get_sqlite_replica_snapshot", {
+            "p_user_id": user_id, "p_environment": environment,
+        }),
+        "SQLite replica snapshot",
+    )
+    return response.data
+
+
+def get_transaction_scope_revision(user_id, environment):
+    response = _execute(
+        get_supabase_client().rpc("get_transaction_scope_revision", {
+            "p_user_id": user_id, "p_environment": environment,
+        }),
+        "transaction scope revision",
+    )
+    revision = response.data
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise SupabaseWriteError("Supabase returned an invalid transaction scope revision.")
+    return revision
+
+
+def compare_and_set_supabase_category(
+    access_token, operation_id, item_id, environment, transaction_id,
+    expected_revision, category,
+):
+    try:
+        response = _execute(
+            get_supabase_user_client(access_token).rpc(
+                "compare_and_set_transaction_category",
+                {
+                    "p_operation_id": operation_id,
+                    "p_item_id": item_id,
+                    "p_environment": environment,
+                    "p_transaction_id": transaction_id,
+                    "p_expected_revision": expected_revision,
+                    "p_category": category,
+                },
+            ),
+            "revision-checked category edit",
+        )
+    except SupabaseWriteError as error:
+        if isinstance(error.__cause__, APIError) and error.__cause__.code == "40001":
+            raise SupabaseCategoryConflictError("The category has changed.") from error
+        raise
+    result = response.data
+    revision = result.get("category_revision") if isinstance(result, dict) else None
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise SupabaseWriteError("Supabase returned an invalid category edit receipt.")
+    return revision
+
+
 def get_supabase_recent_transactions(user_id, access_token):
     if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
         raise SupabaseReadError(
@@ -227,20 +343,21 @@ def get_supabase_recent_transactions(user_id, access_token):
 
     client = get_supabase_user_client(access_token)
     try:
-        response = (
+        query = (
             client.table("transactions")
             .select(
                 "plaid_transaction_id,item_id,merchant,amount,"
                 "transaction_date,category,custom_category,"
-                "plaid_items!transactions_item_owner_fk!inner(environment)"
+                + ("category_revision," if PLAID_SYNC_REVISIONS_ENABLED else "")
+                + "plaid_items!transactions_item_owner_fk!inner(environment)"
             )
             .eq("user_id", user_id)
             .eq("plaid_items.environment", DASHBOARD_PLAID_ENV)
             .eq("excluded_from_dashboard", False)
-            .order("transaction_date", desc=True)
-            .limit(10)
-            .execute()
         )
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            query = query.eq("plaid_removed", False)
+        response = query.order("transaction_date", desc=True).limit(10).execute()
     except (APIError, HttpxError, TimeoutError) as error:
         raise SupabaseReadError(
             "Supabase recent transactions read failed."
@@ -255,9 +372,62 @@ def get_supabase_recent_transactions(user_id, access_token):
             transaction.get("transaction_date"),
             transaction.get("category"),
             transaction.get("custom_category"),
-        )
+        ) + ((transaction.get("category_revision"),) if PLAID_SYNC_REVISIONS_ENABLED else ())
         for transaction in response.data
     ]
+
+
+def _dashboard_item_visible(client, user_id, item_id):
+    if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+        raise SupabaseWriteError("The dashboard environment is not supported.")
+    response = (
+        client.table("plaid_items")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("id", item_id)
+        .eq("environment", DASHBOARD_PLAID_ENV)
+        .limit(1)
+        .execute()
+    )
+    return bool(response.data)
+
+
+def _legacy_category_after_revision_migration(
+    client, user_id, access_token, transaction_id, item_id, category
+):
+    item_response = _execute(
+        client.table("plaid_items").select("environment")
+        .eq("user_id", user_id).eq("id", item_id).limit(1),
+        "category Item lookup",
+    )
+    if not item_response.data:
+        return False
+    environment = item_response.data[0].get("environment")
+    if environment not in {"sandbox", "development", "production"}:
+        raise SupabaseWriteError("The category Item environment is invalid.")
+    if PLAID_SYNC_TOMBSTONES_ENABLED and environment != DASHBOARD_PLAID_ENV:
+        return False
+    for _ in range(3):
+        response = _execute(
+            client.table("transactions").select("category_revision")
+            .eq("user_id", user_id).eq("item_id", item_id)
+            .eq("plaid_transaction_id", transaction_id).eq("plaid_removed", False).limit(1),
+            "category revision lookup",
+        )
+        if not response.data:
+            return False
+        revision = response.data[0].get("category_revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise SupabaseWriteError("The category revision is invalid.")
+        try:
+            compare_and_set_supabase_category(
+                access_token, str(uuid4()), item_id, environment,
+                transaction_id, revision, category,
+            )
+            return True
+        except SupabaseCategoryConflictError:
+            continue
+    raise SupabaseCategoryConflictError("The category changed repeatedly.")
 
 
 def update_supabase_transaction_category(
@@ -267,18 +437,33 @@ def update_supabase_transaction_category(
     item_id,
     category,
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise SupabaseWriteError("Category edits require the revision-checked writer.")
     client = get_supabase_user_client(access_token)
     try:
-        response = (
+        if PLAID_SYNC_TOMBSTONES_ENABLED and not _dashboard_item_visible(
+            client, user_id, item_id
+        ):
+            return False
+        query = (
             client.table("transactions")
             .update({"custom_category": category})
             .eq("user_id", user_id)
             .eq("item_id", item_id)
             .eq("plaid_transaction_id", transaction_id)
-            .select("id")
-            .execute()
         )
-    except (APIError, HttpxError, TimeoutError) as error:
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            query = query.eq("plaid_removed", False)
+        response = query.select("id").execute()
+    except APIError as error:
+        if error.code == "42501":
+            return _legacy_category_after_revision_migration(
+                client, user_id, access_token, transaction_id, item_id, category
+            )
+        raise SupabaseWriteError(
+            "Supabase transaction category update failed."
+        ) from error
+    except (HttpxError, TimeoutError) as error:
         raise SupabaseWriteError(
             "Supabase transaction category update failed."
         ) from error
@@ -291,18 +476,33 @@ def reset_supabase_transaction_category(
     transaction_id,
     item_id,
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise SupabaseWriteError("Category edits require the revision-checked writer.")
     client = get_supabase_user_client(access_token)
     try:
-        response = (
+        if PLAID_SYNC_TOMBSTONES_ENABLED and not _dashboard_item_visible(
+            client, user_id, item_id
+        ):
+            return False
+        query = (
             client.table("transactions")
             .update({"custom_category": None})
             .eq("user_id", user_id)
             .eq("item_id", item_id)
             .eq("plaid_transaction_id", transaction_id)
-            .select("id")
-            .execute()
         )
-    except (APIError, HttpxError, TimeoutError) as error:
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            query = query.eq("plaid_removed", False)
+        response = query.select("id").execute()
+    except APIError as error:
+        if error.code == "42501":
+            return _legacy_category_after_revision_migration(
+                client, user_id, access_token, transaction_id, item_id, None
+            )
+        raise SupabaseWriteError(
+            "Supabase transaction category reset failed."
+        ) from error
+    except (HttpxError, TimeoutError) as error:
         raise SupabaseWriteError(
             "Supabase transaction category reset failed."
         ) from error

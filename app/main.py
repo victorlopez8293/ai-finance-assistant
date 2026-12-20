@@ -13,6 +13,7 @@ from pydantic import BaseModel, StrictBool
 from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.database import (
+    ReplicaStaleError,
     create_tables,
     save_transaction,
     reset_transaction_category,
@@ -23,6 +24,7 @@ from app.dashboard_repository import (
     DashboardReadError,
     get_available_months,
     get_dashboard_data,
+    get_monthly_transactions,
     get_recent_transactions,
     get_transactions_by_category,
 )
@@ -53,15 +55,19 @@ from app.settings import (
     DASHBOARD_DATA_SOURCE,
     DASHBOARD_PLAID_ENV,
     PLAID_ENV,
+    PLAID_SYNC_REVISIONS_ENABLED,
+    PLAID_SYNC_TOMBSTONES_ENABLED,
     SUPABASE_ANON_KEY,
     SUPABASE_URL,
 )
 from app.supabase_client import (
     SupabaseConnectionError,
+    SupabaseCategoryConflictError,
     SupabaseNotConfiguredError,
     SupabaseReadError,
     SupabaseWriteError,
     check_supabase_connection,
+    compare_and_set_supabase_category,
     get_supabase_active_accounts,
     upsert_supabase_account,
     upsert_supabase_transaction,
@@ -80,6 +86,7 @@ from app.plaid_client import (
     create_update_link_token,
     remove_item,
 )
+from app.sqlite_replication import ReplicationError, reconcile_sqlite
 
 app = FastAPI()
 logger = logging.getLogger(__name__)
@@ -1016,17 +1023,9 @@ def recent_transactions(
 
     data = []
 
-    for (
-        transaction_id,
-        item_id,
-        merchant,
-        amount,
-        date,
-        plaid_category,
-        custom_category,
-    ) in results:
-
-        data.append({
+    for row in results:
+        transaction_id, item_id, merchant, amount, date, plaid_category, custom_category = row[:7]
+        result = {
             "id": transaction_id,
             "item_id": item_id,
             "merchant": merchant,
@@ -1035,9 +1034,50 @@ def recent_transactions(
             "plaid_category": plaid_category,
             "custom_category": custom_category,
             "category": custom_category or plaid_category,
-        })
+        }
+        if PLAID_SYNC_REVISIONS_ENABLED:
+            if len(row) != 8 or isinstance(row[7], bool) or not isinstance(row[7], int) or row[7] < 0:
+                raise HTTPException(status_code=503, detail="Category revision is unavailable.")
+            result["category_revision"] = row[7]
+        data.append(result)
 
     return data
+
+
+@app.get("/monthly-transactions")
+def monthly_transactions(
+    month: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
+    rows = _read_dashboard_data(get_monthly_transactions, user, month)
+    account_names = {}
+    if any(not row.get("account_name") and row.get("account_id") for row in rows):
+        try:
+            items = list_plaid_items(user.user_id)
+        except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Account details are currently unavailable.",
+            ) from error
+        for item in items:
+            for account in item.get("accounts") or []:
+                account_id = account.get("plaid_account_id")
+                if account_id:
+                    account_names[(item.get("id"), account_id)] = (
+                        account.get("official_name")
+                        or account.get("name")
+                    )
+
+    return [
+        {
+            **row,
+            "account_name": (
+                row.get("account_name")
+                or account_names.get((row.get("item_id"), row.get("account_id")))
+            ),
+        }
+        for row in rows
+    ]
 
 
 @app.get("/transaction-categories")
@@ -1047,12 +1087,39 @@ def transaction_categories(
     return list(TRANSACTION_CATEGORIES)
 
 
+def _revision_category_edit(user, transaction_id, item_id, category, expected_revision, operation_id):
+    if not PLAID_SYNC_TOMBSTONES_ENABLED or DASHBOARD_PLAID_ENV not in {
+        "sandbox", "development", "production"
+    }:
+        raise HTTPException(status_code=503, detail="Revision coordination is not fully configured.")
+    if expected_revision is None or expected_revision < 0 or operation_id is None:
+        raise HTTPException(status_code=422, detail="A category revision and operation ID are required.")
+    if DASHBOARD_DATA_SOURCE not in {"sqlite", "supabase"}:
+        raise HTTPException(status_code=503, detail="The dashboard data source is invalid.")
+    try:
+        revision = compare_and_set_supabase_category(
+            user.access_token, str(operation_id), item_id, DASHBOARD_PLAID_ENV,
+            transaction_id, expected_revision, category,
+        )
+        if DASHBOARD_DATA_SOURCE == "sqlite":
+            reconcile_sqlite(user, DASHBOARD_PLAID_ENV)
+        return revision
+    except SupabaseCategoryConflictError as error:
+        raise HTTPException(status_code=409, detail="The category changed; refresh and retry.") from error
+    except (SupabaseNotConfiguredError, SupabaseWriteError, ReplicationError) as error:
+        raise HTTPException(
+            status_code=503, detail="The category edit or replication requires recovery."
+        ) from error
+
+
 @app.patch("/transactions/{transaction_id}/category")
 async def set_transaction_category(
     transaction_id: str,
     request: Request,
     item_id: str,
     user: AuthenticatedUser = Depends(get_dashboard_user),
+    expected_revision: Optional[int] = None,
+    operation_id: Optional[UUID] = None,
 ):
     try:
         data = await request.json()
@@ -1074,18 +1141,32 @@ async def set_transaction_category(
             detail="Select a category from the predefined list.",
         )
 
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        revision = _revision_category_edit(
+            user, transaction_id, item_id, category, expected_revision, operation_id
+        )
+        return {
+            "transaction_id": transaction_id, "category": category,
+            "custom_category": category, "category_revision": revision,
+        }
+
     if DASHBOARD_DATA_SOURCE == "sqlite":
         if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
             raise HTTPException(
                 status_code=503,
                 detail="The dashboard environment is not supported.",
             )
-        updated = update_transaction_category(
-            transaction_id,
-            item_id,
-            category,
-            environment=DASHBOARD_PLAID_ENV,
-        )
+        try:
+            updated = update_transaction_category(
+                transaction_id,
+                item_id,
+                category,
+                environment=DASHBOARD_PLAID_ENV,
+            )
+        except ReplicaStaleError as error:
+            raise HTTPException(
+                status_code=503, detail="SQLite replication requires recovery."
+            ) from error
     elif DASHBOARD_DATA_SOURCE == "supabase":
         try:
             updated = update_supabase_transaction_category(
@@ -1120,18 +1201,33 @@ def reset_transaction_category_override(
     transaction_id: str,
     item_id: str,
     user: AuthenticatedUser = Depends(get_dashboard_user),
+    expected_revision: Optional[int] = None,
+    operation_id: Optional[UUID] = None,
 ):
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        revision = _revision_category_edit(
+            user, transaction_id, item_id, None, expected_revision, operation_id
+        )
+        return {
+            "transaction_id": transaction_id, "category": None,
+            "custom_category": None, "category_revision": revision,
+        }
     if DASHBOARD_DATA_SOURCE == "sqlite":
         if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
             raise HTTPException(
                 status_code=503,
                 detail="The dashboard environment is not supported.",
             )
-        updated = reset_transaction_category(
-            transaction_id,
-            item_id,
-            environment=DASHBOARD_PLAID_ENV,
-        )
+        try:
+            updated = reset_transaction_category(
+                transaction_id,
+                item_id,
+                environment=DASHBOARD_PLAID_ENV,
+            )
+        except ReplicaStaleError as error:
+            raise HTTPException(
+                status_code=503, detail="SQLite replication requires recovery."
+            ) from error
     elif DASHBOARD_DATA_SOURCE == "supabase":
         try:
             updated = reset_supabase_transaction_category(

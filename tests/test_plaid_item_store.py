@@ -353,10 +353,12 @@ class PlaidItemStoreTests(unittest.TestCase):
             ],
             "accounts": [
                 {"id": "checking", "user_id": USER_ID, "item_id": ITEM_ID,
-                 "name": "Checking", "mask": "1234", "type": "depository",
+                 "plaid_account_id": "plaid-checking", "name": "Checking",
+                 "official_name": "Everyday Checking", "mask": "1234", "type": "depository",
                  "subtype": "checking", "is_active": True},
                 {"id": "savings", "user_id": USER_ID, "item_id": ITEM_ID,
-                 "name": "Savings", "mask": "123456789", "type": "depository",
+                 "plaid_account_id": "plaid-savings", "name": "Savings",
+                 "mask": "123456789", "type": "depository",
                  "subtype": "savings", "is_active": True},
                 {"id": "old", "user_id": USER_ID, "item_id": disconnected_id,
                  "name": "Old", "mask": "9876", "type": "depository",
@@ -370,6 +372,14 @@ class PlaidItemStoreTests(unittest.TestCase):
 
         self.assertEqual(items[0]["account_count"], 2)
         self.assertEqual([a["id"] for a in items[0]["accounts"]], ["checking", "savings"])
+        self.assertEqual(
+            items[0]["accounts"][0]["plaid_account_id"],
+            "plaid-checking",
+        )
+        self.assertEqual(
+            items[0]["accounts"][0]["official_name"],
+            "Everyday Checking",
+        )
         self.assertEqual(items[0]["accounts"][0]["mask"], "1234")
         self.assertIsNone(items[0]["accounts"][1]["mask"])
         self.assertEqual(items[1]["account_count"], 0)

@@ -22,6 +22,7 @@ from app.database import (
 
 from app.dashboard_repository import (
     DashboardReadError,
+    build_transaction_classification_preview,
     get_available_months,
     get_dashboard_data,
     get_monthly_transactions,
@@ -1050,8 +1051,16 @@ def monthly_transactions(
     user: AuthenticatedUser = Depends(get_dashboard_user),
 ):
     rows = _read_dashboard_data(get_monthly_transactions, user, month)
-    account_names = {}
-    if any(not row.get("account_name") and row.get("account_id") for row in rows):
+    account_details = {}
+    if any(
+        row.get("account_id")
+        and (
+            not row.get("account_name")
+            or not row.get("account_type")
+            or not row.get("account_subtype")
+        )
+        for row in rows
+    ):
         try:
             items = list_plaid_items(user.user_id)
         except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
@@ -1063,21 +1072,26 @@ def monthly_transactions(
             for account in item.get("accounts") or []:
                 account_id = account.get("plaid_account_id")
                 if account_id:
-                    account_names[(item.get("id"), account_id)] = (
-                        account.get("official_name")
-                        or account.get("name")
-                    )
+                    account_details[(item.get("id"), account_id)] = account
 
-    return [
-        {
+    transactions = []
+    for row in rows:
+        details = account_details.get((row.get("item_id"), row.get("account_id")), {})
+        transaction = {
             **row,
             "account_name": (
                 row.get("account_name")
-                or account_names.get((row.get("item_id"), row.get("account_id")))
+                or details.get("official_name")
+                or details.get("name")
             ),
+            "account_type": row.get("account_type") or details.get("type"),
+            "account_subtype": row.get("account_subtype") or details.get("subtype"),
         }
-        for row in rows
-    ]
+        transaction["classification_preview"] = (
+            build_transaction_classification_preview(transaction)
+        )
+        transactions.append(transaction)
+    return transactions
 
 
 @app.get("/transaction-categories")

@@ -10,6 +10,7 @@ import app.main as main
 from app.auth import AuthenticatedUser
 from app.dashboard_repository import (
     DashboardReadError,
+    build_transaction_classification_preview,
     get_available_months,
     get_dashboard_data,
     get_monthly_transaction_context,
@@ -770,6 +771,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "name": "Checking",
                     "official_name": "Everyday Checking",
                     "mask": "1234",
+                    "type": "depository",
+                    "subtype": "checking",
                 },
             }
             for index in range(1001)
@@ -802,6 +805,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "account_id": "account-1",
                 "account_name": "Everyday Checking",
                 "account_mask": "1234",
+                "account_type": "depository",
+                "account_subtype": "checking",
                 "pending": False,
             },
         )
@@ -863,8 +868,79 @@ class DashboardRepositoryTests(unittest.TestCase):
 
         self.assertEqual(result[0]["category"], "TRAVEL")
         self.assertEqual(result[0]["account_id"], "account-1")
+        self.assertEqual(result[0]["account_type"], None)
+        self.assertEqual(result[0]["account_subtype"], None)
         sqlite_read.assert_called_once_with("2026-12", environment="sandbox")
         supabase_read.assert_not_called()
+
+    def test_classification_preview_preserves_candidates_without_reliable_evidence(self):
+        base = {
+            "amount": 100,
+            "merchant": "Bank transfer",
+            "plaid_category": "TRANSFER_OUT",
+            "custom_category": "TRAVEL",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }
+
+        transfer_out = build_transaction_classification_preview(base)
+        transfer_in = build_transaction_classification_preview(
+            {
+                **base,
+                "amount": -100,
+                "plaid_category": "TRANSFER_IN",
+            }
+        )
+        payment = build_transaction_classification_preview(
+            {
+                **base,
+                "plaid_category": "LOAN_PAYMENTS",
+                "merchant": "Card payment",
+            }
+        )
+        income = build_transaction_classification_preview(
+            {
+                **base,
+                "amount": -2500,
+                "plaid_category": "INCOME",
+                "merchant": "Employer deposit",
+            }
+        )
+        expense = build_transaction_classification_preview(
+            {
+                **base,
+                "plaid_category": "FOOD_AND_DRINK",
+                "merchant": "Market",
+            }
+        )
+        refund = build_transaction_classification_preview(
+            {
+                **base,
+                "amount": -20,
+                "plaid_category": "GENERAL_MERCHANDISE",
+                "merchant": "Merchant REFUND",
+            }
+        )
+
+        for preview, candidate in (
+            (transfer_out, "transfer"),
+            (transfer_in, "transfer"),
+            (payment, "payment"),
+            (income, "income"),
+            (expense, "expense"),
+            (refund, "refund"),
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertEqual(preview["flow_type"], "ambiguous")
+                self.assertEqual(preview["candidate_flow_type"], candidate)
+                self.assertTrue(preview["needs_review"])
+                self.assertFalse(preview["included_in_spending"])
+                self.assertFalse(preview["included_in_income"])
+                self.assertFalse(preview["included_in_refunds"])
+
+        self.assertEqual(transfer_out["display_category"], "TRAVEL")
+        self.assertEqual(base["custom_category"], "TRAVEL")
 
     def test_supabase_and_sqlite_context_contracts_match(self):
         supabase_query = RecentTransactionsQuery(rows=[
@@ -1179,6 +1255,61 @@ class DashboardRepositoryTests(unittest.TestCase):
             result = main.monthly_transactions("2026-12", USER)
 
         self.assertEqual(result[0]["account_name"], "Everyday Checking")
+
+    def test_monthly_route_adds_read_only_classification_preview(self):
+        rows = [
+            {
+                "id": "transfer-out",
+                "item_id": "item-1",
+                "merchant": "Transfer",
+                "amount": 100,
+                "date": "2026-12-10",
+                "plaid_category": "TRANSFER_OUT",
+                "custom_category": "TRAVEL",
+                "category": "TRAVEL",
+                "account_id": "account-1",
+                "account_name": "Checking",
+                "account_mask": "1234",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "id": "transfer-in",
+                "item_id": "item-1",
+                "merchant": "Transfer",
+                "amount": -100,
+                "date": "2026-12-10",
+                "plaid_category": "TRANSFER_IN",
+                "custom_category": None,
+                "category": "TRANSFER_IN",
+                "account_id": "account-2",
+                "account_name": "Savings",
+                "account_mask": "5678",
+                "account_type": "depository",
+                "account_subtype": "savings",
+                "pending": False,
+            },
+        ]
+
+        with patch.object(main, "get_monthly_transactions", return_value=rows):
+            result = main.monthly_transactions("2026-12", USER)
+
+        self.assertEqual(
+            [
+                transaction["classification_preview"]["candidate_flow_type"]
+                for transaction in result
+            ],
+            ["transfer", "transfer"],
+        )
+        self.assertTrue(
+            all(
+                transaction["classification_preview"]["flow_type"] == "ambiguous"
+                for transaction in result
+            )
+        )
+        self.assertEqual(result[0]["custom_category"], "TRAVEL")
+        self.assertNotIn("classification_preview", rows[0])
 
     def test_dashboard_routes_return_service_unavailable_on_supabase_error(self):
         with patch.object(

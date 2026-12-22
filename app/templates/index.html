@@ -1219,6 +1219,7 @@
                 <button id="close-account-dialog" class="close-button" type="button" aria-label="Close account details">&times;</button>
             </div>
             <p id="account-dialog-status" class="dialog-period"></p>
+            <p id="account-dialog-last-sync" class="dialog-period"></p>
             <p id="account-dialog-item-id" class="dialog-period"></p>
             <p class="account-dialog-note">These actions affect all accounts linked to this institution.</p>
             <div id="account-dialog-actions" class="account-dialog-actions"></div>
@@ -1309,6 +1310,19 @@
             accountMessage.classList.toggle('success', Boolean(message) && !isError);
         }
 
+        function setTransactionMessage(message, isError = false) {
+            const transactionsMessage = document.getElementById('transactions-message');
+            transactionsMessage.textContent = message;
+            transactionsMessage.classList.toggle(
+                'success',
+                Boolean(message) && !isError
+            );
+            transactionsMessage.classList.toggle(
+                'error-state',
+                Boolean(message) && isError
+            );
+        }
+
         function accountDescription(account) {
             if (!account) {
                 return 'Account details unavailable';
@@ -1374,6 +1388,12 @@
             document.getElementById('account-dialog-detail').textContent = accountDescription(account);
             document.getElementById('account-dialog-status').textContent = (
                 `${itemStatus(item.status)} · ${itemEnvironment(item.environment)}`
+            );
+            const lastSync = item.last_successful_sync_at
+                ? new Date(item.last_successful_sync_at).toLocaleString()
+                : 'Never';
+            document.getElementById('account-dialog-last-sync').textContent = (
+                `Last successful sync: ${lastSync}`
             );
             document.getElementById('account-dialog-item-id').textContent = (
                 `Item ID (last 8): ${item.item_id.slice(-8)}`
@@ -2224,16 +2244,32 @@
                 if (showMonthlyDetails || (allowCategoryEdits && item.amount < 0)) {
                     const flowType = document.createElement('span');
                     flowType.className = 'transaction-flow-type';
-                    const category = item.category || item.plaid_category;
-                    flowType.textContent = (
-                        category === 'TRANSFER_IN' || category === 'TRANSFER_OUT'
-                            ? 'Transfer'
-                            : item.amount === 0
-                                ? 'Neutral'
-                                : item.amount < 0
-                                    ? category === 'INCOME' ? 'Income' : 'Refund'
-                                    : 'Expense'
-                    );
+                    const preview = showMonthlyDetails
+                        ? item.classification_preview
+                        : null;
+                    if (preview) {
+                        const flow = preview.flow_type === 'ambiguous'
+                            ? preview.candidate_flow_type
+                            : preview.flow_type;
+                        const label = flow
+                            ? flow.replaceAll('_', ' ')
+                                .replace(/(^|\s)\S/g, letter => letter.toUpperCase())
+                            : 'Classification';
+                        flowType.textContent = preview.needs_review
+                            ? `${label}${preview.candidate_flow_type ? ' candidate' : ''} · Needs review`
+                            : label;
+                    } else {
+                        const category = item.category || item.plaid_category;
+                        flowType.textContent = (
+                            category === 'TRANSFER_IN' || category === 'TRANSFER_OUT'
+                                ? 'Transfer'
+                                : item.amount === 0
+                                    ? 'Neutral'
+                                    : item.amount < 0
+                                        ? category === 'INCOME' ? 'Income' : 'Refund'
+                                        : 'Expense'
+                        );
+                    }
                     amountDetails.append(flowType);
                 }
 
@@ -2288,7 +2324,11 @@
                     categorySelect.addEventListener('change', async () => {
                         const selectedCategory = categorySelect.value;
                         categorySelect.disabled = true;
-                        setDashboardMessage('');
+                        if (showMonthlyDetails) {
+                            setTransactionMessage('');
+                        } else {
+                            setDashboardMessage('');
+                        }
 
                         try {
                             const itemQuery = new URLSearchParams({
@@ -2311,16 +2351,30 @@
                             );
                             await Promise.all([
                                 loadDashboard(),
-                                loadRecentTransactions()
+                                loadRecentTransactions(),
+                                showMonthlyDetails
+                                    ? loadMonthlyTransactions()
+                                    : Promise.resolve()
                             ]);
-                            setDashboardMessage(
+                            const message = (
                                 reset
                                     ? 'Transaction category reset to Plaid.'
                                     : 'Transaction category updated.'
                             );
+                            if (showMonthlyDetails) {
+                                setTransactionMessage(message);
+                            } else {
+                                setDashboardMessage(message);
+                            }
                         } catch (error) {
-                            setDashboardMessage(error.message, true);
-                            await loadRecentTransactions();
+                            if (showMonthlyDetails) {
+                                await loadMonthlyTransactions();
+                                setTransactionMessage(error.message, true);
+                            } else {
+                                setDashboardMessage(error.message, true);
+                                await loadRecentTransactions();
+                            }
+                            categorySelect.disabled = false;
                         }
                     });
 
@@ -2367,7 +2421,7 @@
                     list,
                     items,
                     'No transactions found for this date.',
-                    false,
+                    true,
                     true
                 );
                 group.append(heading, list);
@@ -2379,8 +2433,7 @@
             const requestVersion = ++transactionsRequestVersion;
             const requestedMonth = currentMonth;
             const container = document.getElementById('monthly-transactions');
-            const message = document.getElementById('transactions-message');
-            message.textContent = '';
+            setTransactionMessage('');
             document.getElementById('transactions-period').textContent = formatMonth(
                 requestedMonth
             );
@@ -2391,17 +2444,21 @@
             container.append(loading);
 
             try {
-                const data = await fetchJson(
-                    `/monthly-transactions?${
-                        new URLSearchParams({ month: requestedMonth })
-                    }`
-                );
+                const [data, categories] = await Promise.all([
+                    fetchJson(
+                        `/monthly-transactions?${
+                            new URLSearchParams({ month: requestedMonth })
+                        }`
+                    ),
+                    fetchJson('/transaction-categories')
+                ]);
                 if (requestVersion !== transactionsRequestVersion) {
                     return;
                 }
-                if (!Array.isArray(data)) {
+                if (!Array.isArray(data) || !Array.isArray(categories)) {
                     throw new Error('The transaction response was invalid.');
                 }
+                transactionCategories = categories;
                 renderMonthlyTransactionGroups(data);
             } catch (error) {
                 if (requestVersion !== transactionsRequestVersion) {

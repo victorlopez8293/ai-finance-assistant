@@ -1,4 +1,6 @@
 import logging
+import re
+from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -27,16 +29,43 @@ from app.supabase_client import (
     get_supabase_user_client,
     get_supabase_recent_transactions,
 )
+from app.transaction_classifier import (
+    ClassificationEvidence,
+    classify_transaction,
+)
 
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 1000
 _CENT = Decimal("0.01")
 _TRANSFER_CATEGORIES = {"TRANSFER_IN", "TRANSFER_OUT"}
+_REFUND_DESCRIPTION_HINT = re.compile(r"\b(refund|reversal|reversed)\b", re.IGNORECASE)
 
 
 class DashboardReadError(Exception):
     pass
+
+
+def build_transaction_classification_preview(transaction):
+    description = transaction.get("merchant")
+    evidence = None
+    if isinstance(description, str) and _REFUND_DESCRIPTION_HINT.search(description):
+        evidence = ClassificationEvidence(
+            kind="refund",
+            source="plaid_metadata",
+            confidence="low",
+        )
+
+    classification = classify_transaction(
+        amount=transaction.get("amount"),
+        plaid_category=transaction.get("plaid_category"),
+        custom_category=transaction.get("custom_category"),
+        account_type=transaction.get("account_type"),
+        account_subtype=transaction.get("account_subtype"),
+        pending=bool(transaction.get("pending", False)),
+        evidence=evidence,
+    )
+    return asdict(classification)
 
 
 def _rounded_amount(amount):
@@ -266,7 +295,7 @@ def get_supabase_monthly_transactions(user_id, access_token, month):
             "category,custom_category,pending"
             f"{revision_field},"
             "accounts!transactions_account_item_owner_fk("
-            "plaid_account_id,name,official_name,mask)"
+            "plaid_account_id,name,official_name,mask,type,subtype)"
         ),
         month=month,
         order_by_date=True,
@@ -298,6 +327,8 @@ def get_supabase_monthly_transactions(user_id, access_token, month):
                 "account_id": account.get("plaid_account_id"),
                 "account_name": account.get("official_name") or account.get("name"),
                 "account_mask": account.get("mask"),
+                "account_type": account.get("type"),
+                "account_subtype": account.get("subtype"),
                 "pending": bool(row.get("pending", False)),
                 **(
                     {"category_revision": row.get("category_revision")}
@@ -423,6 +454,8 @@ def get_monthly_transactions(user: AuthenticatedUser, month):
                 "account_id": row[7],
                 "account_name": None,
                 "account_mask": None,
+                "account_type": row[9] if len(row) > 9 else None,
+                "account_subtype": row[10] if len(row) > 10 else None,
                 "pending": bool(row[8]) if row[8] is not None else False,
             }
             for row in rows

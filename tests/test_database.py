@@ -426,6 +426,8 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     None,
                     None,
                     None,
+                    None,
+                    None,
                 ),
                 (
                     "older",
@@ -435,6 +437,8 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     "2026-12-01",
                     "GENERAL_MERCHANDISE",
                     "TRAVEL",
+                    None,
+                    None,
                     None,
                     None,
                 ),

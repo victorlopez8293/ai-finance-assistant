@@ -46,6 +46,7 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                 "environment": "sandbox",
                 "status": "reauth_required",
                 "account_count": 1,
+                "last_successful_sync_at": None,
                 "can_archive_locally": True,
                 "accounts": [
                     {"id": item_id, "mask": "0000", "subtype": "checking"}
@@ -59,6 +60,7 @@ class AccountIdentityBrowserTests(unittest.TestCase):
             "environment": "production",
             "status": "active",
             "account_count": 1,
+            "last_successful_sync_at": "2026-12-21T18:30:00+00:00",
             "accounts": [{"id": "production-account", "mask": "1234", "subtype": "checking"}],
         })
         self.mutations = []
@@ -66,6 +68,9 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         self.months = []
         self.monthly_transactions = {}
         self.monthly_requests = []
+        self.transaction_categories = []
+        self.transaction_edits = []
+        self.transaction_edit_error = None
         self.dashboard_requests = []
         self.context = self.browser.new_context(service_workers="block")
         self.page = self.context.new_page()
@@ -105,8 +110,10 @@ class AccountIdentityBrowserTests(unittest.TestCase):
             data = self.items
         elif url.path == "/months":
             data = self.months
-        elif url.path in {"/recent-transactions", "/transaction-categories"}:
+        elif url.path == "/recent-transactions":
             data = []
+        elif url.path == "/transaction-categories":
+            data = self.transaction_categories
         elif url.path == "/monthly-transactions":
             month = parse_qs(url.query).get("month", [""])[0]
             self.monthly_requests.append(month)
@@ -118,6 +125,35 @@ class AccountIdentityBrowserTests(unittest.TestCase):
             data = {
                 "income": 0, "expenses": 0, "refunds": 0, "net_cash_flow": 0,
                 "categories": [],
+            }
+        elif request.method in {"PATCH", "DELETE"} and "/category" in url.path:
+            transaction_id = url.path.split("/")[2]
+            selected = (
+                request.post_data_json.get("category")
+                if request.method == "PATCH"
+                else None
+            )
+            self.transaction_edits.append(
+                (request.method, transaction_id, selected)
+            )
+            if self.transaction_edit_error:
+                route.fulfill(
+                    status=503,
+                    content_type="application/json",
+                    body=json.dumps({"detail": self.transaction_edit_error}),
+                )
+                return
+            for transactions in self.monthly_transactions.values():
+                for transaction in transactions:
+                    if transaction["id"] == transaction_id:
+                        transaction["custom_category"] = selected
+                        transaction["category"] = (
+                            selected or transaction["plaid_category"]
+                        )
+            data = {
+                "transaction_id": transaction_id,
+                "category": selected,
+                "custom_category": selected,
             }
         elif request.method in {"POST", "DELETE"} and url.path.startswith("/plaid-items/"):
             self.mutations.append((request.method, url.path, request.post_data_json))
@@ -170,6 +206,10 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                     dialog.locator("#account-dialog-status").inner_text(),
                     "Reconnect needed · Sandbox",
                 )
+                self.assertEqual(
+                    dialog.locator("#account-dialog-last-sync").inner_text(),
+                    "Last successful sync: Never",
+                )
                 self.assertIn(item_id[-8:], dialog.locator("#account-dialog-item-id").inner_text())
                 before = len(self.mutations)
                 message = self._respond_to_confirmation("Archive locally", False)
@@ -189,6 +229,14 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         self.assertEqual(dialog.locator("#account-dialog-title").inner_text(), "Test Bank")
         self.assertIn("1234", dialog.locator("#account-dialog-detail").inner_text())
         self.assertEqual(dialog.locator("#account-dialog-status").inner_text(), "Connected · Production")
+        last_sync = dialog.locator("#account-dialog-last-sync").inner_text()
+        self.assertTrue(last_sync.startswith("Last successful sync: "))
+        self.assertNotIn("Never", last_sync)
+        self.assertTrue(
+            dialog.get_by_role(
+                "button", name="Sync Transactions for Test Bank"
+            ).is_visible()
+        )
         self.assertIn(PRODUCTION_ITEM_ID[-8:], dialog.locator("#account-dialog-item-id").inner_text())
 
     def test_disconnect_identifies_and_targets_each_duplicate_looking_item(self):
@@ -225,6 +273,12 @@ class AccountIdentityBrowserTests(unittest.TestCase):
 
     def test_monthly_navigation_and_bottom_nav_preserve_selected_month(self):
         self.months = ["2026-12", "2026-10"]
+        self.transaction_categories = [
+            "FOOD_AND_DRINK",
+            "GENERAL_MERCHANDISE",
+            "INCOME",
+            "TRAVEL",
+        ]
         self.monthly_transactions = {
             "2026-12": [
                 {
@@ -239,6 +293,11 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                     "account_name": "Everyday Checking",
                     "account_mask": "1234",
                     "pending": False,
+                    "classification_preview": {
+                        "flow_type": "ambiguous",
+                        "candidate_flow_type": "income",
+                        "needs_review": True,
+                    },
                 },
                 {
                     "id": "older",
@@ -252,6 +311,11 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                     "account_name": "Everyday Checking",
                     "account_mask": "1234",
                     "pending": True,
+                    "classification_preview": {
+                        "flow_type": "ambiguous",
+                        "candidate_flow_type": "expense",
+                        "needs_review": True,
+                    },
                 },
             ]
         }
@@ -280,8 +344,50 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         self.assertIn("Everyday Checking", transaction_text)
         self.assertIn("GENERAL MERCHANDISE", transaction_text)
         self.assertIn("Pending", transaction_text)
-        self.assertIn("Income", transaction_text)
-        self.assertIn("Expense", transaction_text)
+        self.assertIn("Income candidate", transaction_text)
+        self.assertIn("Expense candidate", transaction_text)
+        self.assertIn("Needs review", transaction_text)
+        self.assertEqual(
+            self.page.locator(
+                "#monthly-transactions .transaction-category-select"
+            ).count(),
+            2,
+        )
+        self.assertTrue(
+            self.page.locator(
+                "#monthly-transactions .transaction-category-select"
+            ).first.is_enabled()
+        )
+
+        salary_row = self.page.locator(
+            "#monthly-transactions .transaction-row"
+        ).filter(has_text="Salary")
+        salary_row.locator(".transaction-category-select").select_option("TRAVEL")
+        self.page.get_by_text("Transaction category updated.").wait_for()
+        self.assertEqual(
+            self.transaction_edits[-1],
+            ("PATCH", "newer", "TRAVEL"),
+        )
+        self.assertIn("TRAVEL", salary_row.inner_text())
+        self.assertIn("Income candidate", salary_row.inner_text())
+
+        salary_row.locator(".transaction-category-select").select_option(
+            "__reset_to_plaid__"
+        )
+        self.page.get_by_text("Transaction category reset to Plaid.").wait_for()
+        self.assertEqual(
+            self.transaction_edits[-1],
+            ("DELETE", "newer", None),
+        )
+        self.assertIn("INCOME", salary_row.inner_text())
+
+        self.transaction_edit_error = "Category editing requires recovery."
+        salary_row.locator(".transaction-category-select").select_option("TRAVEL")
+        self.page.get_by_text("Category editing requires recovery.").wait_for()
+        self.assertIn("INCOME", salary_row.inner_text())
+        self.assertTrue(
+            salary_row.locator(".transaction-category-select").is_enabled()
+        )
 
         self.page.locator('[data-page="dashboard"]').click()
         self.assertTrue(self.page.locator("#dashboard-view").is_visible())

@@ -380,17 +380,26 @@ def get_monthly_transactions(month, environment="sandbox"):
         if PLAID_SYNC_TOMBSTONES_ENABLED:
             account_fields = (
                 "sync_state.plaid_account_id, "
-                "sync_state.pending"
+                "sync_state.pending, "
+                "replica_account.account_type, "
+                "replica_account.account_subtype"
             )
             account_join = """
                 LEFT JOIN sync_transaction_state AS sync_state
                   ON sync_state.environment = transactions.environment
                  AND sync_state.item_id = transactions.item_id
                  AND sync_state.transaction_id = transactions.id
+                LEFT JOIN replica_accounts AS replica_account
+                  ON replica_account.environment = transactions.environment
+                 AND replica_account.item_id = transactions.item_id
+                 AND replica_account.plaid_account_id = sync_state.plaid_account_id
+                 AND replica_account.user_id = ?
             """
+            query_params = (SUPABASE_USER_ID, environment, month)
         else:
-            account_fields = "NULL, NULL"
+            account_fields = "NULL, NULL, NULL, NULL"
             account_join = ""
+            query_params = (environment, month)
         cursor.execute(
             f"""
             SELECT
@@ -410,7 +419,7 @@ def get_monthly_transactions(month, environment="sandbox"):
               AND substr(transactions.transaction_date, 1, 7) = ?
             ORDER BY transactions.transaction_date DESC, transactions.id
             """,
-            (environment, month),
+            query_params,
         )
         return _finish_dashboard_read(conn, environment, cursor.fetchall())
     finally:

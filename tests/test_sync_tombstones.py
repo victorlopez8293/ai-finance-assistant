@@ -17,6 +17,7 @@ class Query:
         self.client = client
         self.table = table
         self.filters = []
+        self.range_filters = []
         self.values = None
         self.limits = None
 
@@ -29,6 +30,14 @@ class Query:
 
     def eq(self, field, value):
         self.filters.append((field, value))
+        return self
+
+    def gte(self, field, value):
+        self.range_filters.append((field, ">=", value))
+        return self
+
+    def lt(self, field, value):
+        self.range_filters.append((field, "<", value))
         return self
 
     def order(self, field, desc=False):
@@ -49,6 +58,11 @@ class Query:
                 rows = [row for row in rows if row["environment"] == value]
             else:
                 rows = [row for row in rows if row.get(field) == value]
+        for field, operator, value in self.range_filters:
+            if operator == ">=":
+                rows = [row for row in rows if row.get(field) >= value]
+            else:
+                rows = [row for row in rows if row.get(field) < value]
         if self.limits:
             rows = rows[self.limits[0]:self.limits[1]]
         if self.values:
@@ -141,6 +155,14 @@ class SupabaseTombstoneTests(unittest.TestCase):
     def test_dashboard_drilldown_recent_and_months_hide_tombstones(self):
         summary = self.repository.get_supabase_dashboard_data(USER_ID, "synthetic")
         self.assertEqual(summary["expenses"], 10)
+        self.assertEqual(summary["categories"], [{
+            "category": "TRAVEL",
+            "income": 0,
+            "expenses": 10,
+            "refunds": 0,
+            "net": 10,
+            "net_cash_flow": -10,
+        }])
         self.assertEqual(
             self.repository.get_supabase_transactions_by_category(
                 USER_ID, "synthetic", "TRAVEL"
@@ -153,6 +175,36 @@ class SupabaseTombstoneTests(unittest.TestCase):
         self.assertEqual(
             [row[0] for row in self.supabase.get_supabase_recent_transactions(USER_ID, "synthetic")],
             ["active"],
+        )
+        self.assertEqual(
+            [
+                row["id"]
+                for row in self.repository.get_supabase_monthly_transactions(
+                    USER_ID, "synthetic", "2026-12"
+                )
+            ],
+            ["active"],
+        )
+        self.assertEqual(
+            [
+                row["id"]
+                for row in self.repository.get_supabase_monthly_transaction_context(
+                    USER_ID, "synthetic", "2026-12"
+                )
+            ],
+            ["active"],
+        )
+        self.assertEqual(
+            self.repository.get_supabase_dashboard_data(
+                USER_ID, "synthetic", month="2026-11"
+            ),
+            {
+                "income": 0,
+                "expenses": 0,
+                "refunds": 0,
+                "net_cash_flow": 0,
+                "categories": [],
+            },
         )
 
     def test_category_edits_enforce_owner_environment_and_tombstones(self):

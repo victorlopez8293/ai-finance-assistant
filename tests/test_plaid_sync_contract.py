@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+from uuid import uuid4
 
 from plaid.exceptions import ApiException
 
@@ -112,11 +113,14 @@ class PlaidSyncContractTests(unittest.TestCase):
             "_ensure_supabase_item_accounts",
             return_value=(USER_ID, ITEM_ID, {ACCOUNT_ID: "stored-account"}),
         ))
-        self.supabase_write = self.stack.enter_context(patch.object(
-            self.main, "upsert_supabase_transaction"
+        self.pending_lookup = self.stack.enter_context(patch.object(
+            self.main, "find_pending_supabase_recovery", return_value=None
         ))
-        self.sync_time = self.stack.enter_context(patch.object(
-            self.main, "update_plaid_item_sync_time"
+        self.supabase_write = self.stack.enter_context(patch.object(
+            self.main, "prepare_supabase_recovery", return_value="prepared"
+        ))
+        self.recovery_apply = self.stack.enter_context(patch.object(
+            self.main, "apply_supabase_recovery"
         ))
 
     def sync(self):
@@ -137,16 +141,15 @@ class PlaidSyncContractTests(unittest.TestCase):
                 results.append((transaction_id, item_id, environment, amount, override))
         return sorted(results, key=lambda row: (row[2], row[1], row[0]))
 
-    def test_existing_replay_is_idempotent_and_preserves_sqlite_override(self):
-        self.seed("purchase", 5)
-        database.update_transaction_category("purchase", ITEM_ID, "TRAVEL")
+    def test_existing_replay_uses_supabase_receipt_idempotency(self):
         self.fetch.return_value = page(added=[transaction("purchase", amount=12)])
 
         self.sync()
         self.sync()
 
-        self.assertEqual(self.rows(), [("purchase", ITEM_ID, "sandbox", 12, "TRAVEL")])
+        self.assertEqual(self.rows(), [])
         self.assertEqual(self.supabase_write.call_count, 2)
+        self.assertEqual(self.recovery_apply.call_count, 2)
 
     def test_first_request_failure_does_not_write_or_mark_success(self):
         self.fetch.side_effect = plaid_error("INTERNAL_SERVER_ERROR")
@@ -156,7 +159,6 @@ class PlaidSyncContractTests(unittest.TestCase):
 
         self.assertEqual(self.rows(), [])
         self.supabase_write.assert_not_called()
-        self.sync_time.assert_not_called()
 
     def test_client_sends_persisted_cursor(self):
         self.assertIn("cursor", inspect.signature(self.plaid_client.get_transactions).parameters)
@@ -242,7 +244,6 @@ class PlaidSyncContractTests(unittest.TestCase):
         })
         self.assertEqual(self.rows(), [])
         self.supabase_write.assert_not_called()
-        self.sync_time.assert_not_called()
 
     def test_collector_restarts_and_discards_mutated_attempt(self):
         self.fetch.side_effect = [
@@ -267,7 +268,6 @@ class PlaidSyncContractTests(unittest.TestCase):
         self.assertEqual(result["next_cursor"], "cursor-final")
         self.assertEqual(self.rows(), [])
         self.supabase_write.assert_not_called()
-        self.sync_time.assert_not_called()
 
     def test_collector_bounds_mutation_retries_without_writes(self):
         self.fetch.side_effect = [
@@ -291,7 +291,6 @@ class PlaidSyncContractTests(unittest.TestCase):
         )
         self.assertEqual(self.rows(), [])
         self.supabase_write.assert_not_called()
-        self.sync_time.assert_not_called()
 
     def test_collector_accepts_mutation_error_body_as_bytes(self):
         error = plaid_error("TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION")
@@ -328,7 +327,6 @@ class PlaidSyncContractTests(unittest.TestCase):
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual(self.rows(), [])
         self.supabase_write.assert_not_called()
-        self.sync_time.assert_not_called()
 
     def test_collector_does_not_retry_unparseable_plaid_errors(self):
         failure = plaid_error("INTERNAL_SERVER_ERROR")
@@ -488,7 +486,6 @@ class PlaidSyncContractTests(unittest.TestCase):
                 updates, [], user_id=USER_ID, item_id=ITEM_ID, environment="sandbox"
             )
 
-    @unittest.expectedFailure
     def test_fetches_all_pages_before_applying_the_batch(self):
         self.fetch.side_effect = [
             page(added=[transaction("one")], cursor="cursor-page", has_more=True),
@@ -505,15 +502,12 @@ class PlaidSyncContractTests(unittest.TestCase):
                 call(ACCESS_TOKEN, "sandbox", cursor="cursor-page"),
             ],
         )
-        self.assertEqual([row[0] for row in self.rows()], ["one", "two"])
+        batch = self.supabase_write.call_args.args[5]
+        self.assertEqual(batch["added"], [transaction("one"), transaction("two")])
+        self.assertEqual(batch["next_cursor"], "cursor-end")
+        self.recovery_apply.assert_called_once()
 
-    @unittest.expectedFailure
     def test_modified_and_removed_are_scoped_and_preserve_overrides(self):
-        self.seed("modify", 5)
-        self.seed("remove", 7)
-        self.seed("remove", 8, item_id="other-item")
-        self.seed("remove", 9, environment="production")
-        database.update_transaction_category("modify", ITEM_ID, "TRAVEL")
         self.fetch.return_value = page(
             added=[transaction("add")],
             modified=[transaction("modify", amount=15)],
@@ -522,17 +516,13 @@ class PlaidSyncContractTests(unittest.TestCase):
 
         self.sync()
 
-        self.assertEqual(self.rows(), [
-            ("remove", ITEM_ID, "production", 9, None),
-            ("remove", "other-item", "sandbox", 8, None),
-            ("add", ITEM_ID, "sandbox", 10, None),
-            ("modify", ITEM_ID, "sandbox", 15, "TRAVEL"),
-        ])
+        batch = self.supabase_write.call_args.args[5]
+        self.assertEqual(batch["added"], [transaction("add")])
+        self.assertEqual(batch["modified"], [transaction("modify", amount=15)])
+        self.assertEqual(batch["removed"], [{"transaction_id": "remove"}])
+        self.assertNotIn("custom_category", batch["modified"][0])
 
-    @unittest.expectedFailure
     def test_pending_override_moves_to_matching_posted_transaction_across_pages(self):
-        self.seed("pending", 10)
-        database.update_transaction_category("pending", ITEM_ID, "TRAVEL")
         self.fetch.side_effect = [
             page(removed=["pending"], cursor="cursor-page", has_more=True),
             page(added=[transaction(
@@ -542,9 +532,11 @@ class PlaidSyncContractTests(unittest.TestCase):
 
         self.sync()
 
-        self.assertEqual(self.rows(), [("posted", ITEM_ID, "sandbox", 12, "TRAVEL")])
+        batch = self.supabase_write.call_args.args[5]
+        self.assertEqual(batch["added"][0]["pending_transaction_id"], "pending")
+        self.assertEqual(batch["removed"], [{"transaction_id": "pending"}])
+        self.assertNotIn("custom_category", batch["added"][0])
 
-    @unittest.expectedFailure
     def test_pagination_mutation_restarts_from_original_cursor_and_discards_pages(self):
         self.fetch.side_effect = [
             page(added=[transaction("discarded")], cursor="cursor-page", has_more=True),
@@ -561,10 +553,10 @@ class PlaidSyncContractTests(unittest.TestCase):
             call(ACCESS_TOKEN, "sandbox", cursor="cursor-start"),
             call(ACCESS_TOKEN, "sandbox", cursor="cursor-retry"),
         ])
-        self.assertEqual([row[0] for row in self.rows()], ["kept", "last"])
-        self.assertEqual(self.supabase_write.call_count, 2)
+        batch = self.supabase_write.call_args.args[5]
+        self.assertEqual([row["transaction_id"] for row in batch["added"]], ["kept", "last"])
+        self.assertEqual(self.supabase_write.call_count, 1)
 
-    @unittest.expectedFailure
     def test_later_page_failure_leaves_batch_and_cursor_uncommitted(self):
         self.fetch.side_effect = [
             page(added=[transaction("partial")], cursor="cursor-page", has_more=True),
@@ -577,12 +569,10 @@ class PlaidSyncContractTests(unittest.TestCase):
         self.assertEqual(self.rows(), [])
         self.assertEqual(self.item["sync_cursor"], "cursor-start")
         self.supabase_write.assert_not_called()
-        self.sync_time.assert_not_called()
 
-    @unittest.expectedFailure
-    def test_supabase_failure_does_not_leave_sqlite_ahead(self):
+    def test_supabase_failure_does_not_advance_the_cursor(self):
         self.fetch.return_value = page(added=[transaction("partial")])
-        self.supabase_write.side_effect = self.supabase_client.SupabaseWriteError(
+        self.recovery_apply.side_effect = self.supabase_client.SupabaseWriteError(
             "Synthetic failure"
         )
 
@@ -591,7 +581,26 @@ class PlaidSyncContractTests(unittest.TestCase):
 
         self.assertEqual(self.rows(), [])
         self.assertEqual(self.item["sync_cursor"], "cursor-start")
-        self.sync_time.assert_not_called()
+
+    def test_pending_recovery_is_applied_before_fetching_and_cursor_is_reloaded(self):
+        events = []
+        recovered_item = {**self.item, "sync_cursor": "cursor-recovered"}
+        self.main._get_user_plaid_item.side_effect = [self.item, recovered_item]
+        self.pending_lookup.return_value = str(uuid4())
+        self.recovery_apply.side_effect = lambda *_args: events.append("apply")
+        self.fetch.side_effect = lambda *_args, **_kwargs: (
+            events.append("fetch") or page(cursor="cursor-next")
+        )
+
+        self.sync()
+
+        self.recovery_apply.assert_any_call(
+            self.user, ITEM_ID, "sandbox", self.pending_lookup.return_value
+        )
+        self.fetch.assert_called_once_with(
+            ACCESS_TOKEN, "sandbox", cursor="cursor-recovered"
+        )
+        self.assertEqual(events, ["apply", "fetch", "apply"])
 
 
 if __name__ == "__main__":

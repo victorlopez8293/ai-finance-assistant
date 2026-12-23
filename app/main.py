@@ -1,12 +1,11 @@
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from datetime import datetime, timezone
 import json
 import logging
 import re
 from pathlib import Path
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from plaid.exceptions import ApiException
 from pydantic import BaseModel, StrictBool
@@ -15,7 +14,6 @@ from urllib3.exceptions import HTTPError as Urllib3Error
 from app.database import (
     ReplicaStaleError,
     create_tables,
-    save_transaction,
     reset_transaction_category,
     update_transaction_category,
 )
@@ -49,9 +47,9 @@ from app.plaid_item_store import (
     mark_plaid_item_reauth_required,
     mark_plaid_item_reconnected,
     update_plaid_item_metadata,
-    update_plaid_item_sync_time,
 )
 from app.plaid_service import get_plaid_status
+from app.plaid_sync import InvalidSyncPageError, collect_transaction_updates
 from app.settings import (
     DASHBOARD_DATA_SOURCE,
     DASHBOARD_PLAID_ENV,
@@ -71,9 +69,13 @@ from app.supabase_client import (
     compare_and_set_supabase_category,
     get_supabase_active_accounts,
     upsert_supabase_account,
-    upsert_supabase_transaction,
     reset_supabase_transaction_category,
     update_supabase_transaction_category,
+)
+from app.supabase_sync_recovery import (
+    apply_supabase_recovery,
+    find_pending_supabase_recovery,
+    prepare_supabase_recovery,
 )
 
 from app.plaid_client import (
@@ -752,10 +754,25 @@ def simple_transactions(
     item = _get_user_plaid_item(user.user_id, item_id)
 
     try:
-        data = _call_plaid(
+        pending_batch_id = find_pending_supabase_recovery(
+            user,
+            item["id"],
+            item["environment"],
+        )
+        if pending_batch_id:
+            apply_supabase_recovery(
+                user,
+                item["id"],
+                item["environment"],
+                pending_batch_id,
+            )
+            item = _get_user_plaid_item(user.user_id, item["id"])
+
+        data = collect_transaction_updates(
             get_transactions,
             item["access_token"],
             item["environment"],
+            item.get("sync_cursor"),
         )
     except ApiException as error:
         try:
@@ -778,97 +795,67 @@ def simple_transactions(
             status_code=502,
             detail="Plaid transaction sync failed.",
         ) from error
+    except InvalidSyncPageError as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid returned an invalid transaction update.",
+        ) from error
+    except PlaidEnvironmentNotConfiguredError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Plaid is not configured for the requested environment.",
+        ) from error
+    except (PlaidItemStoreError, SupabaseNotConfiguredError, SupabaseWriteError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The pending Plaid synchronization could not be recovered or fetched.",
+        ) from error
 
-    transactions = []
+    transactions = [
+        {
+            "merchant": transaction.get("merchant_name"),
+            "amount": transaction.get("amount"),
+            "date": transaction.get("date"),
+        }
+        for transaction in data["added"]
+    ]
+    if not data["next_cursor"] and not any(
+        data[kind] for kind in ("added", "modified", "removed")
+    ):
+        return transactions
 
-    for transaction in data["added"]:
-
-        category = transaction.get(
-            "personal_finance_category",
-            {},
-        ).get(
-            "primary",
-            "Unknown",
-        )
-        save_transaction(
-            transaction["transaction_id"],
-            transaction.get("merchant_name"),
-            transaction.get("amount"),
-            transaction.get("date"),
-            category,
-            environment=item["environment"],
-            item_id=item["id"],
-        )
-
-        transactions.append({
-            "merchant":
-                transaction.get(
-                    "merchant_name"
-                ),
-            "amount":
-                transaction.get(
-                    "amount"
-                ),
-            "date":
-                transaction.get(
-                    "date"
-                )
-        })
-
-    supabase_error = None
-    supabase_context = None
     try:
-        supabase_context = _ensure_supabase_item_accounts(
+        _ensure_supabase_item_accounts(
             user.user_id,
             item["id"],
             item["access_token"],
             item["environment"],
         )
-    except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
-        supabase_error = error
-
-    if supabase_context:
-        user_id, stored_item_id, account_ids = supabase_context
-        for transaction in data["added"]:
-            account_id = account_ids.get(
-                transaction.get("account_id")
-            )
-            if not account_id:
-                supabase_error = SupabaseWriteError(
-                    "Plaid transaction references an account not linked to Supabase."
-                )
-                break
-
-            try:
-                upsert_supabase_transaction(
-                    user_id,
-                    stored_item_id,
-                    account_id,
-                    transaction,
-                )
-            except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
-                supabase_error = error
-                break
-
-    if supabase_error:
-        raise HTTPException(
-            status_code=503,
-            detail="Transactions were saved to SQLite but could not be fully written to Supabase.",
-        ) from supabase_error
-
-    try:
-        update_plaid_item_sync_time(
-            user.user_id,
+        batch_id = str(uuid4())
+        state = prepare_supabase_recovery(
+            user,
             item["id"],
-            datetime.now(timezone.utc).isoformat(),
+            item["environment"],
+            batch_id,
+            item.get("sync_cursor"),
+            data,
         )
-    except (PlaidItemStoreError, SupabaseNotConfiguredError) as error:
+        if state == "prepared":
+            apply_supabase_recovery(
+                user,
+                item["id"],
+                item["environment"],
+                batch_id,
+            )
+    except ApiException as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid account synchronization failed.",
+        ) from error
+    except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
         raise HTTPException(
             status_code=503,
-            detail=(
-                "Transactions were imported, but the successful sync time "
-                "could not be recorded."
-            ),
+            detail="The Plaid transaction batch could not be committed.",
         ) from error
 
     return transactions

@@ -93,7 +93,7 @@ class DualWriteTests(unittest.TestCase):
             ),
         )
 
-    def test_simple_transactions_writes_sqlite_before_supabase(self):
+    def test_simple_transactions_uses_atomic_supabase_batch(self):
         events = []
         account_setup = self._patch_account_setup()
         with account_setup[0], account_setup[1], patch.object(
@@ -103,12 +103,17 @@ class DualWriteTests(unittest.TestCase):
                 "id": ITEM_ID,
                 "access_token": "sandbox-access-token",
                 "environment": "sandbox",
+                "sync_cursor": "cursor-start",
             },
         ):
             with patch.object(
                 main,
                 "get_transactions",
                 return_value={
+                    "has_more": False,
+                    "next_cursor": "cursor-end",
+                    "modified": [],
+                    "removed": [],
                     "added": [
                         {
                             "transaction_id": "plaid-transaction-id",
@@ -119,35 +124,28 @@ class DualWriteTests(unittest.TestCase):
                             "personal_finance_category": {
                                 "primary": "GENERAL_MERCHANDISE"
                             },
+                            "pending": False,
                         }
                     ]
                 },
+            ), patch.object(main, "find_pending_supabase_recovery", return_value=None), patch.object(
+                main,
+                "prepare_supabase_recovery",
+                side_effect=lambda *args: events.append(("prepared", args)) or "prepared",
             ), patch.object(
                 main,
-                "save_transaction",
-                side_effect=lambda *args, **kwargs: events.append(
-                    ("sqlite", args, kwargs)
-                ),
-            ), patch.object(
-                main,
-                "upsert_supabase_transaction",
-                side_effect=lambda *args: events.append(("supabase", args)),
-            ), patch.object(
-                main,
-                "update_plaid_item_sync_time",
+                "apply_supabase_recovery",
+                side_effect=lambda *args: events.append(("applied", args)),
             ):
                 result = main.simple_transactions(item_id=ITEM_ID, user=USER)
 
         self.assertEqual(len(result), 1)
-        self.assertEqual([event[0] for event in events], ["sqlite", "supabase"])
-        self.assertEqual(
-            events[0][2],
-            {"environment": "sandbox", "item_id": ITEM_ID},
-        )
-        self.assertEqual(events[1][1][0:3], (USER_ID, ITEM_ID, ACCOUNT_ID))
+        self.assertEqual([event[0] for event in events], ["prepared", "applied"])
+        self.assertEqual(events[0][1][0:3], (USER, ITEM_ID, "sandbox"))
+        self.assertEqual(events[0][1][4], "cursor-start")
+        self.assertEqual(events[0][1][5]["next_cursor"], "cursor-end")
 
-    def test_supabase_failure_is_reported_after_sqlite_write(self):
-        save_transaction = unittest.mock.Mock()
+    def test_supabase_failure_is_reported_without_direct_sqlite_write(self):
         account_setup = self._patch_account_setup()
         with account_setup[0], account_setup[1], patch.object(
             main,
@@ -156,36 +154,44 @@ class DualWriteTests(unittest.TestCase):
                 "id": ITEM_ID,
                 "access_token": "sandbox-access-token",
                 "environment": "sandbox",
+                "sync_cursor": "cursor-start",
             },
         ):
             with patch.object(
                 main,
                 "get_transactions",
                 return_value={
+                    "has_more": False,
+                    "next_cursor": "cursor-end",
+                    "modified": [],
+                    "removed": [],
                     "added": [
                         {
                             "transaction_id": "plaid-transaction-id",
                             "account_id": "plaid-account-id",
                             "amount": 12.5,
                             "date": "2026-12-01",
+                            "account_id": "plaid-account-id",
+                            "pending": False,
                         }
                     ]
                 },
             ), patch.object(
-                main,
-                "save_transaction",
-                save_transaction,
+                main, "find_pending_supabase_recovery", return_value=None
             ), patch.object(
                 main,
-                "upsert_supabase_transaction",
-                side_effect=SupabaseWriteError("Supabase transaction upsert failed."),
+                "prepare_supabase_recovery",
+                return_value="prepared",
+            ), patch.object(
+                main,
+                "apply_supabase_recovery",
+                side_effect=SupabaseWriteError("Synthetic Supabase failure."),
             ):
                 with self.assertRaises(HTTPException) as raised:
                     main.simple_transactions(item_id=ITEM_ID, user=USER)
 
-        self.assertEqual(save_transaction.call_count, 1)
         self.assertEqual(raised.exception.status_code, 503)
-        self.assertIn("saved to SQLite", raised.exception.detail)
+        self.assertIn("could not be committed", raised.exception.detail)
 
     def test_create_link_token_uses_authenticated_user_id(self):
         with patch.object(

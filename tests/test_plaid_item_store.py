@@ -183,6 +183,7 @@ class PlaidItemStoreTests(unittest.TestCase):
                         "plaid_item_id": "plaid-sandbox-item",
                         "environment": "sandbox",
                         "status": "active",
+                        "sync_cursor": "persisted-cursor",
                     }
                 ],
                 "plaid_item_secrets": [
@@ -206,6 +207,7 @@ class PlaidItemStoreTests(unittest.TestCase):
             item = get_plaid_item(USER_ID, ITEM_ID)
 
         self.assertEqual(item["access_token"], ACCESS_TOKEN)
+        self.assertEqual(item["sync_cursor"], "persisted-cursor")
         self.assertEqual(
             client.queries,
             [

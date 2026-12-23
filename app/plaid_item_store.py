@@ -120,7 +120,7 @@ def list_plaid_items(user_id, environment=None):
         .table("plaid_items")
         .select(
             "id,institution_id,institution_name,status,environment,"
-            "last_successful_sync_at,created_at"
+            "sync_cursor,last_successful_sync_at,created_at"
         )
         .eq("user_id", user_id)
     )

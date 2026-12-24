@@ -61,6 +61,21 @@ class PlaidClientEnvironmentTests(unittest.TestCase):
         self.assertEqual(production.host, "https://production.plaid.com")
         self.assertEqual(production.api_key["secret"], "production-secret")
 
+    def test_transaction_sync_requests_original_and_counterparty_metadata(self):
+        client = Mock()
+        client.transactions_sync.return_value = SimpleNamespace(
+            to_dict=lambda: {"added": []}
+        )
+
+        with patch.object(plaid_client, "get_plaid_client", return_value=client):
+            plaid_client.get_transactions("access-token", "production")
+
+        request = client.transactions_sync.call_args.args[0]
+        self.assertTrue(request.options.include_original_description)
+        self.assertTrue(request.options.include_personal_finance_category)
+        self.assertTrue(request.options.include_logo_and_counterparty_beta)
+        self.assertNotIn("cursor", request.to_dict())
+
     def test_missing_environment_credentials_fail_closed(self):
         configuration = {
             "production": (

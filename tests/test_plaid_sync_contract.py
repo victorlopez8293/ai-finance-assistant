@@ -217,6 +217,209 @@ class PlaidSyncContractTests(unittest.TestCase):
                     "batch-id", USER_ID, ITEM_ID, "sandbox", None, batch
                 )
 
+    def test_normalization_preserves_safe_metadata_and_drops_account_numbers(self):
+        metadata_transaction = transaction(
+            "metadata",
+            name="Zelle transfer",
+            original_description="ZELLE TO JANE DOE",
+            payment_channel="online",
+            merchant_entity_id="merchant-entity",
+            payment_meta={
+                "payee": "Jane Doe",
+                "payer": "Victor",
+                "payment_method": "Zelle",
+                "reference_number": "private-reference",
+            },
+            counterparties=[
+                {
+                    "name": "Jane Doe",
+                    "entity_id": "counterparty-entity",
+                    "confidence_level": "HIGH",
+                    "account_numbers": {"account_number": "secret"},
+                },
+                {
+                    "name": "Processor",
+                    "entity_id": "processor-entity",
+                    "confidence_level": "MEDIUM",
+                    "account_numbers": {"routing_number": "secret"},
+                },
+                None,
+            ],
+            personal_finance_category={
+                "primary": "TRANSFER_OUT",
+                "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER",
+                "confidence_level": "VERY_HIGH",
+            },
+        )
+
+        normalized = self.supabase_client.normalize_transaction_batch({
+            "added": [metadata_transaction],
+            "modified": [],
+            "removed": [],
+            "next_cursor": "cursor-next",
+        })["added"][0]
+
+        self.assertEqual(normalized["plaid_metadata"], {
+            "name": "Zelle transfer",
+            "original_description": "ZELLE TO JANE DOE",
+            "payment_channel": "online",
+            "merchant_entity_id": "merchant-entity",
+            "payment_meta": {
+                "payee": "Jane Doe",
+                "payer": "Victor",
+                "payment_method": "Zelle",
+            },
+            "counterparties": [{
+                "name": "Jane Doe",
+                "entity_id": "counterparty-entity",
+                "confidence_level": "HIGH",
+            }, {
+                "name": "Processor",
+                "entity_id": "processor-entity",
+                "confidence_level": "MEDIUM",
+            }],
+            "personal_finance_category": {
+                "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER",
+                "confidence_level": "VERY_HIGH",
+            },
+        })
+        serialized = json.dumps(normalized)
+        self.assertNotIn("account_number", serialized)
+        self.assertNotIn("routing_number", serialized)
+        self.assertNotIn("private-reference", serialized)
+
+    def test_normalization_allows_zelle_without_recipient_metadata(self):
+        normalized = self.supabase_client.normalize_transaction_batch({
+            "added": [transaction(
+                "zelle-no-recipient",
+                name="Zelle",
+                original_description="ZELLE TRANSFER",
+                payment_meta={
+                    "payee": None,
+                    "payer": None,
+                    "payment_method": "Zelle",
+                },
+                counterparties=[],
+            )],
+            "modified": [],
+            "removed": [],
+            "next_cursor": "cursor-next",
+        })["added"][0]
+
+        self.assertEqual(
+            normalized["plaid_metadata"]["payment_meta"],
+            {
+                "payee": None,
+                "payer": None,
+                "payment_method": "Zelle",
+            },
+        )
+        self.assertEqual(
+            normalized["plaid_metadata"]["counterparties"],
+            [],
+        )
+
+    def test_normalization_handles_missing_null_and_blank_metadata(self):
+        rows = [
+            transaction("minimal"),
+            transaction(
+                "nullable",
+                name=None,
+                original_description="   ",
+                merchant_entity_id=None,
+                payment_meta=None,
+                counterparties=None,
+                payment_channel=None,
+                personal_finance_category=None,
+            ),
+        ]
+
+        normalized = self.supabase_client.normalize_transaction_batch({
+            "added": rows,
+            "modified": [],
+            "removed": [],
+            "next_cursor": "cursor-next",
+        })["added"]
+
+        self.assertTrue(all("plaid_metadata" not in row for row in normalized))
+        self.assertTrue(all(
+            "personal_finance_category" not in row
+            for row in normalized[1:]
+        ))
+
+    def test_normalization_preserves_merchant_fallback_for_blank_merchant(self):
+        normalized = self.supabase_client.normalize_transaction_batch({
+            "added": [transaction(
+                "description-only",
+                merchant_name=None,
+                original_description="ZELLE TO RECIPIENT",
+                payment_meta={"payee": "Recipient"},
+            )],
+            "modified": [],
+            "removed": [],
+            "next_cursor": "cursor-next",
+        })["added"][0]
+
+        self.assertIsNone(normalized["merchant_name"])
+        self.assertEqual(
+            normalized["plaid_metadata"]["original_description"],
+            "ZELLE TO RECIPIENT",
+        )
+        self.assertEqual(
+            normalized["plaid_metadata"]["payment_meta"]["payee"],
+            "Recipient",
+        )
+
+    def test_recovery_preparation_preserves_normalized_metadata(self):
+        from app.auth import AuthenticatedUser
+        from app.supabase_sync_recovery import prepare_supabase_recovery
+
+        owner = AuthenticatedUser(
+            "00000000-0000-0000-0000-000000000001",
+            "synthetic-auth-token",
+        )
+        item_id = "00000000-0000-0000-0000-000000000003"
+        batch_id = "00000000-0000-0000-0000-000000000004"
+        client = Mock()
+        client.rpc.return_value.execute.return_value = SimpleNamespace(
+            data="prepared"
+        )
+        batch = {
+            "added": [transaction(
+                "recipient",
+                name="Zelle",
+                original_description="ZELLE TO RECIPIENT",
+                payment_meta={"payee": "Recipient"},
+            )],
+            "modified": [],
+            "removed": [],
+            "next_cursor": "cursor-next",
+        }
+
+        with patch(
+            "app.supabase_sync_recovery.get_supabase_client",
+            return_value=client,
+        ):
+            result = prepare_supabase_recovery(
+                owner,
+                item_id,
+                "sandbox",
+                batch_id,
+                "cursor-start",
+                batch,
+            )
+
+        self.assertEqual(result, "prepared")
+        params = client.rpc.call_args.args[1]
+        self.assertEqual(
+            params["p_added"][0]["plaid_metadata"]["payment_meta"]["payee"],
+            "Recipient",
+        )
+        self.assertEqual(
+            params["p_added"][0]["plaid_metadata"]["original_description"],
+            "ZELLE TO RECIPIENT",
+        )
+
     def test_collector_returns_all_changes_and_final_cursor_without_writes(self):
         self.fetch.side_effect = [
             page(

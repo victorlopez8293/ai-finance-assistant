@@ -229,6 +229,78 @@ def upsert_supabase_transaction(
 
 
 def normalize_transaction_batch(batch):
+    def clean_scalar(value):
+        if not isinstance(value, str):
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    def clean_object(value):
+        return value if isinstance(value, dict) else {}
+
+    def transaction_metadata(transaction):
+        payment_meta = clean_object(transaction.get("payment_meta"))
+        category = clean_object(transaction.get("personal_finance_category"))
+        counterparties = []
+        raw_counterparties = transaction.get("counterparties")
+        if isinstance(raw_counterparties, list):
+            for counterparty in raw_counterparties:
+                if not isinstance(counterparty, dict):
+                    continue
+                projected = {
+                    "name": clean_scalar(counterparty.get("name")),
+                    "entity_id": clean_scalar(counterparty.get("entity_id")),
+                    "confidence_level": clean_scalar(
+                        counterparty.get("confidence_level")
+                    ),
+                }
+                if any(value is not None for value in projected.values()):
+                    counterparties.append(projected)
+
+        metadata = {
+            "name": clean_scalar(transaction.get("name")),
+            "original_description": clean_scalar(
+                transaction.get("original_description")
+            ),
+            "payment_channel": clean_scalar(transaction.get("payment_channel")),
+            "merchant_entity_id": clean_scalar(
+                transaction.get("merchant_entity_id")
+            ),
+            "payment_meta": {
+                "payee": clean_scalar(payment_meta.get("payee")),
+                "payer": clean_scalar(payment_meta.get("payer")),
+                "payment_method": clean_scalar(
+                    payment_meta.get("payment_method")
+                ),
+            },
+            "counterparties": counterparties,
+            "personal_finance_category": {
+                "detailed": clean_scalar(category.get("detailed")),
+                "confidence_level": clean_scalar(
+                    category.get("confidence_level")
+                ),
+            },
+        }
+        if not (
+            any(
+                metadata[field] is not None
+                for field in (
+                    "name",
+                    "original_description",
+                    "payment_channel",
+                    "merchant_entity_id",
+                )
+            )
+            or any(value is not None for value in metadata["payment_meta"].values())
+            or counterparties
+            or any(
+                value is not None
+                for value in metadata["personal_finance_category"].values()
+            )
+        ):
+            return None
+        return metadata
+
     def transaction_payload(transaction):
         payload = {
             field: transaction[field]
@@ -239,9 +311,12 @@ def normalize_transaction_batch(batch):
         for field in ("merchant_name", "iso_currency_code", "pending_transaction_id"):
             if field in transaction:
                 payload[field] = transaction[field]
-        category = transaction.get("personal_finance_category")
-        if category is not None:
+        category = clean_object(transaction.get("personal_finance_category"))
+        if category:
             payload["personal_finance_category"] = {"primary": category.get("primary")}
+        metadata = transaction_metadata(transaction)
+        if metadata is not None:
+            payload["plaid_metadata"] = metadata
         return payload
 
     return {

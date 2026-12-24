@@ -1,7 +1,6 @@
 import logging
-import re
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from httpx import HTTPError as HttpxError
@@ -30,8 +29,7 @@ from app.supabase_client import (
     get_supabase_recent_transactions,
 )
 from app.transaction_classifier import (
-    ClassificationEvidence,
-    classify_transaction,
+    classify_transaction_batch,
 )
 
 
@@ -39,7 +37,6 @@ logger = logging.getLogger(__name__)
 PAGE_SIZE = 1000
 _CENT = Decimal("0.01")
 _TRANSFER_CATEGORIES = {"TRANSFER_IN", "TRANSFER_OUT"}
-_REFUND_DESCRIPTION_HINT = re.compile(r"\b(refund|reversal|reversed)\b", re.IGNORECASE)
 
 
 class DashboardReadError(Exception):
@@ -47,41 +44,141 @@ class DashboardReadError(Exception):
 
 
 def build_transaction_classification_preview(transaction):
-    description = transaction.get("merchant")
-    evidence = None
-    if isinstance(description, str) and _REFUND_DESCRIPTION_HINT.search(description):
-        evidence = ClassificationEvidence(
-            kind="refund",
-            source="plaid_metadata",
-            confidence="low",
-        )
+    return build_transaction_classification_previews([transaction])[0]
 
-    classification = classify_transaction(
-        amount=transaction.get("amount"),
-        plaid_category=transaction.get("plaid_category"),
-        custom_category=transaction.get("custom_category"),
-        account_type=transaction.get("account_type"),
-        account_subtype=transaction.get("account_subtype"),
-        pending=bool(transaction.get("pending", False)),
-        evidence=evidence,
-    )
-    return asdict(classification)
+
+def build_transaction_classification_previews(transactions):
+    return [
+        asdict(classification)
+        for classification in classify_transaction_batch(transactions)
+    ]
+
+
+def _supabase_account(transaction):
+    account = transaction.get("accounts") or {}
+    if isinstance(account, list):
+        return account[0] if account else {}
+    return account if isinstance(account, dict) else {}
+
+
+def _normalize_supabase_transaction(transaction):
+    account = _supabase_account(transaction)
+    return {
+        "id": transaction.get("plaid_transaction_id"),
+        "item_id": transaction.get("item_id"),
+        "merchant": transaction.get("merchant"),
+        "amount": (
+            float(transaction["amount"])
+            if transaction.get("amount") is not None
+            else None
+        ),
+        "date": transaction.get("transaction_date"),
+        "plaid_category": transaction.get("category"),
+        "custom_category": transaction.get("custom_category"),
+        "category": (
+            transaction.get("custom_category")
+            or transaction.get("category")
+        ),
+        "account_id": account.get("plaid_account_id"),
+        "account_relationship_id": account.get("id"),
+        "account_type": account.get("type"),
+        "account_subtype": account.get("subtype"),
+        "pending": bool(transaction.get("pending", False)),
+    }
+
+
+def _classified_amount(classification, transaction):
+    if classification.flow_type in {"payment", "transfer", "ambiguous"}:
+        return "excluded", Decimal("0")
+    amount = Decimal(str(transaction.get("amount")))
+    if classification.flow_type == "expense":
+        return "expense", abs(amount)
+    if classification.flow_type == "refund":
+        return "refund", abs(amount)
+    if classification.flow_type == "income":
+        return "income", abs(amount)
+    return None, amount
+
+
+def _transaction_key(transaction):
+    item_id = transaction.get("item_id")
+    transaction_id = transaction.get("id")
+    if item_id is not None and transaction_id is not None:
+        return item_id, transaction_id
+    return "row", id(transaction)
+
+
+def _summarize_classification(rows, classification_context=None):
+    if classification_context is None:
+        classifications = classify_transaction_batch(rows)
+    else:
+        context_classifications = classify_transaction_batch(
+            classification_context
+        )
+        classification_by_transaction = {
+            _transaction_key(transaction): classification
+            for transaction, classification in zip(
+                classification_context,
+                context_classifications,
+            )
+        }
+        classifications = [
+            classification_by_transaction[_transaction_key(row)]
+            for row in rows
+        ]
+    summary_rows = []
+    for row, classification in zip(rows, classifications):
+        flow_type, amount = _classified_amount(classification, row)
+        if flow_type is None:
+            category = (
+                row.get("custom_category")
+                or row.get("plaid_category")
+                or "Unknown"
+            )
+            if category in _TRANSFER_CATEGORIES or amount == 0:
+                flow_type = "excluded"
+            elif amount < 0:
+                flow_type = (
+                    "income" if category == "INCOME" else "refund"
+                )
+                amount = abs(amount)
+            else:
+                flow_type = "expense"
+                amount = abs(amount)
+        summary_rows.append((row, classification, flow_type, amount))
+    return summary_rows
 
 
 def _rounded_amount(amount):
     return float(amount.quantize(_CENT, rounding=ROUND_HALF_UP))
 
 
-def _summarize_finances(rows):
+def _summarize_finances(rows, classification_context=None):
     income = Decimal("0")
     expenses = Decimal("0")
     refunds = Decimal("0")
     categories = {}
 
-    for row in rows:
+    if rows and isinstance(rows[0], dict):
+        summary_rows = _summarize_classification(
+            rows,
+            classification_context,
+        )
+    else:
+        summary_rows = []
+        for row in rows:
+            amount, plaid_category, custom_category = row
+            normalized = {
+                "amount": amount,
+                "plaid_category": plaid_category,
+                "custom_category": custom_category,
+            }
+            summary_rows.append((normalized, None, None, Decimal(str(amount))))
+
+    for row, classification, classified_type, classified_amount in summary_rows:
         if isinstance(row, dict):
-            amount = row.get("amount")
-            plaid_category = row.get("category")
+            amount = Decimal(str(row.get("amount")))
+            plaid_category = row.get("plaid_category") or row.get("category")
             custom_category = row.get("custom_category")
         else:
             amount, plaid_category, custom_category = row
@@ -90,9 +187,25 @@ def _summarize_finances(rows):
             continue
 
         amount = Decimal(str(amount))
-        category = custom_category or plaid_category or "Unknown"
-        if category in _TRANSFER_CATEGORIES or amount == 0:
+        category = (
+            row.get("custom_category")
+            or row.get("plaid_category")
+            or row.get("category")
+            or "Unknown"
+        )
+        if classified_type == "excluded":
             continue
+        if classified_type is None:
+            if category in _TRANSFER_CATEGORIES or classified_amount == 0:
+                continue
+            classified_type = (
+                "income"
+                if classified_amount < 0 and category == "INCOME"
+                else "refund"
+                if classified_amount < 0
+                else "expense"
+            )
+            classified_amount = abs(classified_amount)
 
         category_totals = categories.setdefault(
             category,
@@ -102,17 +215,15 @@ def _summarize_finances(rows):
                 "refunds": Decimal("0"),
             },
         )
-        if amount < 0:
-            inflow = -amount
-            if category == "INCOME":
-                income += inflow
-                category_totals["income"] += inflow
-            else:
-                refunds += inflow
-                category_totals["refunds"] += inflow
+        if classified_type == "income":
+            income += classified_amount
+            category_totals["income"] += classified_amount
+        elif classified_type == "refund":
+            refunds += classified_amount
+            category_totals["refunds"] += classified_amount
         else:
-            expenses += amount
-            category_totals["expenses"] += amount
+            expenses += classified_amount
+            category_totals["expenses"] += classified_amount
 
     category_results = []
     for category, amounts in sorted(categories.items()):
@@ -178,6 +289,7 @@ def _fetch_supabase_transactions(
     month=None,
     order_by_date=False,
     environment=None,
+    context_days=0,
 ):
     environment = (
         _dashboard_environment()
@@ -207,9 +319,18 @@ def _fetch_supabase_transactions(
         bounds = _month_bounds(month)
         if bounds is None:
             return []
-        query = query.gte("transaction_date", bounds[0]).lt(
+        start = datetime.strptime(bounds[0], "%Y-%m-%d") - timedelta(
+            days=context_days
+        )
+        end = datetime.strptime(bounds[1], "%Y-%m-%d") + timedelta(
+            days=context_days
+        )
+        query = query.gte(
             "transaction_date",
-            bounds[1],
+            start.strftime("%Y-%m-%d"),
+        ).lt(
+            "transaction_date",
+            end.strftime("%Y-%m-%d"),
         )
 
     if order_by_date:
@@ -241,10 +362,27 @@ def get_supabase_dashboard_data(user_id, access_token, month=None):
     rows = _fetch_supabase_transactions(
         user_id,
         access_token,
-        "category,custom_category,amount",
+        (
+            "plaid_transaction_id,item_id,merchant,amount,transaction_date,"
+            "category,custom_category,pending,"
+            "accounts!transactions_account_item_owner_fk("
+            "id,plaid_account_id,type,subtype)"
+        ),
         month=month,
+        context_days=3,
     )
-    return _summarize_finances(rows)
+    classification_context = [
+        _normalize_supabase_transaction(row) for row in rows
+    ]
+    month_rows = [
+        row
+        for row in classification_context
+        if not row.get("date") or row["date"][:7] == month
+    ] if month else classification_context
+    return _summarize_finances(
+        month_rows,
+        classification_context=classification_context,
+    )
 
 
 def get_supabase_transactions_by_category(
@@ -299,37 +437,16 @@ def get_supabase_monthly_transactions(user_id, access_token, month):
         ),
         month=month,
         order_by_date=True,
+        context_days=3,
     )
-    transactions = []
+    context_rows = []
     for row in rows:
-        account_data = row.get("accounts") or {}
-        account = (
-            account_data[0]
-            if isinstance(account_data, list) and account_data
-            else account_data
-            if isinstance(account_data, dict)
-            else {}
-        )
-        transactions.append(
+        transaction = _normalize_supabase_transaction(row)
+        account = _supabase_account(row)
+        transaction.update(
             {
-                "id": row.get("plaid_transaction_id"),
-                "item_id": row.get("item_id"),
-                "merchant": row.get("merchant"),
-                "amount": (
-                    float(row["amount"])
-                    if row.get("amount") is not None
-                    else None
-                ),
-                "date": row.get("transaction_date"),
-                "plaid_category": row.get("category"),
-                "custom_category": row.get("custom_category"),
-                "category": row.get("custom_category") or row.get("category"),
-                "account_id": account.get("plaid_account_id"),
                 "account_name": account.get("official_name") or account.get("name"),
                 "account_mask": account.get("mask"),
-                "account_type": account.get("type"),
-                "account_subtype": account.get("subtype"),
-                "pending": bool(row.get("pending", False)),
                 **(
                     {"category_revision": row.get("category_revision")}
                     if PLAID_SYNC_REVISIONS_ENABLED
@@ -337,7 +454,15 @@ def get_supabase_monthly_transactions(user_id, access_token, month):
                 ),
             }
         )
-    return transactions
+        context_rows.append(transaction)
+    previews = build_transaction_classification_previews(context_rows)
+    for transaction, preview in zip(context_rows, previews):
+        transaction["classification_preview"] = preview
+    return [
+        transaction
+        for transaction in context_rows
+        if not transaction.get("date") or transaction["date"][:7] == month
+    ]
 
 
 def get_supabase_monthly_transaction_context(user_id, access_token, month):

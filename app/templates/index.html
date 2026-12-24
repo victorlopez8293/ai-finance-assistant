@@ -2241,12 +2241,14 @@
                 amount.className = 'transaction-amount';
                 amount.textContent = currency.format(item.amount);
                 amountDetails.append(amount);
-                if (showMonthlyDetails || (allowCategoryEdits && item.amount < 0)) {
+                if (
+                    showMonthlyDetails
+                    || item.classification_preview
+                    || (allowCategoryEdits && item.amount < 0)
+                ) {
                     const flowType = document.createElement('span');
                     flowType.className = 'transaction-flow-type';
-                    const preview = showMonthlyDetails
-                        ? item.classification_preview
-                        : null;
+                    const preview = item.classification_preview;
                     if (preview) {
                         const flow = preview.flow_type === 'ambiguous'
                             ? preview.candidate_flow_type

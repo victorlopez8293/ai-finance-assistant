@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
+import re
 
 
 FLOW_TYPES = {
@@ -42,6 +44,22 @@ _EXPENSE_CATEGORIES = {
     "TRANSPORTATION",
     "TRAVEL",
 }
+_REFUND_DESCRIPTION_HINT = re.compile(
+    r"\b(refund|reversal|reversed)\b",
+    re.IGNORECASE,
+)
+_PAYMENT_DESCRIPTION_HINT = re.compile(
+    r"\b(card payment|credit card payment|payment thank you|autopay|automatic payment)\b",
+    re.IGNORECASE,
+)
+_PRESERVED_EXPENSE_HINT = re.compile(
+    r"\b(child support|pennymac|mortgage)\b",
+    re.IGNORECASE,
+)
+_BROKERAGE_TRANSFER_HINT = re.compile(
+    r"\b(brokerage|investment)?\s*contribution\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -183,7 +201,10 @@ def _evidence_supports_direction(
     if evidence.kind == "expense":
         return amount > 0 and account_side in {"asset", "liability"}
     if evidence.kind == "refund":
-        return amount < 0 and evidence.original_transaction_linked
+        return amount < 0 and (
+            evidence.source == "plaid_metadata"
+            or evidence.original_transaction_linked
+        )
     if evidence.kind == "payment":
         direction_matches = (
             account_side == "asset"
@@ -351,3 +372,225 @@ def classify_transaction(
         needs_review=False,
         candidate_flow_type=None,
     )
+
+
+def _transaction_amount(transaction):
+    return _decimal_amount(transaction.get("amount"))
+
+
+def _transaction_text(transaction):
+    description = transaction.get("merchant")
+    if description is None:
+        description = transaction.get("description")
+    return _normalized_text(description) or ""
+
+
+def _normalized_category(transaction):
+    return _normalized_text(transaction.get("plaid_category"))
+
+
+def _account_identity(transaction):
+    item_id = transaction.get("item_id")
+    account_id = transaction.get("account_id") or transaction.get(
+        "account_relationship_id"
+    )
+    return (item_id, account_id) if item_id and account_id else None
+
+
+def _is_credit_card(transaction):
+    account_type = _normalized_text(transaction.get("account_type"))
+    account_subtype = _normalized_text(transaction.get("account_subtype"))
+    return (
+        account_type is not None
+        and account_type.lower() == "credit"
+        and account_subtype is not None
+        and account_subtype.lower().replace("_", " ") == "credit card"
+    )
+
+
+def _is_asset_account(transaction):
+    return _account_side(transaction.get("account_type"))[0] == "asset"
+
+
+def _preserved_expense(transaction):
+    return bool(_PRESERVED_EXPENSE_HINT.search(_transaction_text(transaction)))
+
+
+def _payment_candidate(transaction):
+    if _preserved_expense(transaction):
+        return False
+    category = _normalized_category(transaction)
+    description = _transaction_text(transaction)
+    return category == "LOAN_PAYMENTS" or bool(
+        _PAYMENT_DESCRIPTION_HINT.search(description)
+    )
+
+
+def _transfer_candidate(transaction):
+    return (
+        _normalized_category(transaction) in _TRANSFER_CATEGORIES
+        or bool(_BROKERAGE_TRANSFER_HINT.search(_transaction_text(transaction)))
+    )
+
+
+def _date_value(transaction):
+    value = transaction.get("date") or transaction.get("transaction_date")
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _unique_pair_indexes(transactions, left_predicate, right_predicate):
+    left_indexes = [
+        index
+        for index, transaction in enumerate(transactions)
+        if left_predicate(transaction)
+    ]
+    right_indexes = [
+        index
+        for index, transaction in enumerate(transactions)
+        if right_predicate(transaction)
+    ]
+    choices = {}
+    for left_index in left_indexes:
+        left = transactions[left_index]
+        left_date = _date_value(left)
+        left_amount = abs(_transaction_amount(left))
+        left_account = _account_identity(left)
+        options = [
+            right_index
+            for right_index in right_indexes
+            if right_index != left_index
+            and abs(_transaction_amount(transactions[right_index])) == left_amount
+            and (
+                left_date is None
+                or _date_value(transactions[right_index]) is None
+                or abs(
+                    (left_date - _date_value(transactions[right_index])).days
+                )
+                <= 3
+            )
+            and (
+                left_account is None
+                or _account_identity(transactions[right_index]) is None
+                or left_account != _account_identity(transactions[right_index])
+            )
+        ]
+        choices[left_index] = options
+
+    paired = {}
+    for left_index, options in choices.items():
+        if len(options) != 1:
+            continue
+        right_index = options[0]
+        if sum(right_index in value for value in choices.values()) != 1:
+            continue
+        paired[left_index] = right_index
+        paired[right_index] = left_index
+    return paired
+
+
+def classify_transaction_batch(transactions):
+    """Classify a scoped transaction batch and identify unique account pairs."""
+    rows = list(transactions)
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Transactions must be dictionaries.")
+
+    payment_pairs = _unique_pair_indexes(
+        rows,
+        lambda row: (
+            _payment_candidate(row)
+            and _is_credit_card(row)
+            and _transaction_amount(row) < 0
+        ),
+        lambda row: (
+            _payment_candidate(row)
+            and _is_asset_account(row)
+            and _transaction_amount(row) > 0
+        ),
+    )
+    transfer_pairs = _unique_pair_indexes(
+        rows,
+        lambda row: (
+            _transfer_candidate(row)
+            and _transaction_amount(row) > 0
+        ),
+        lambda row: (
+            _transfer_candidate(row)
+            and _transaction_amount(row) < 0
+        ),
+    )
+
+    results = []
+    for index, transaction in enumerate(rows):
+        amount = _transaction_amount(transaction)
+        category = _normalized_category(transaction)
+        description = _transaction_text(transaction)
+        evidence = None
+        counterpart_index = payment_pairs.get(index)
+        if (
+            counterpart_index is not None
+            and not bool(transaction.get("pending", False))
+            and not bool(rows[counterpart_index].get("pending", False))
+        ):
+            evidence = ClassificationEvidence(
+                kind="payment",
+                source="matched_ledger",
+                confidence="high",
+                counterpart_unique=True,
+                counterpart_same_user=True,
+            )
+        elif (
+            index in transfer_pairs
+            and not bool(transaction.get("pending", False))
+            and not bool(rows[transfer_pairs[index]].get("pending", False))
+        ):
+            evidence = ClassificationEvidence(
+                kind="transfer",
+                source="matched_ledger",
+                confidence="high",
+                counterpart_unique=True,
+                counterpart_same_user=True,
+            )
+        elif _preserved_expense(transaction):
+            evidence = ClassificationEvidence(
+                kind="expense",
+                source="plaid_metadata",
+                confidence="high",
+            )
+        elif category in _INCOME_CATEGORIES and amount < 0:
+            evidence = ClassificationEvidence(
+                kind="income",
+                source="plaid_metadata",
+                confidence="high",
+            )
+        elif category in _EXPENSE_CATEGORIES and amount > 0:
+            evidence = ClassificationEvidence(
+                kind="expense",
+                source="plaid_metadata",
+                confidence="high",
+            )
+        elif amount < 0 and _REFUND_DESCRIPTION_HINT.search(description):
+            evidence = ClassificationEvidence(
+                kind="refund",
+                source="plaid_metadata",
+                confidence="high",
+            )
+
+        results.append(
+            classify_transaction(
+                amount=amount,
+                plaid_category=category,
+                custom_category=transaction.get("custom_category"),
+                account_type=transaction.get("account_type"),
+                account_subtype=transaction.get("account_subtype"),
+                pending=bool(transaction.get("pending", False)),
+                evidence=evidence,
+            )
+        )
+    return results

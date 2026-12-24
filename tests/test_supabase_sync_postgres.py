@@ -25,6 +25,7 @@ MIGRATION_FILES = (
     "20261215220000_connected_institution_management.sql",
     "20261217010000_local_only_item_archive.sql",
     "20261217180000_atomic_plaid_sync_batches.sql",
+    "20261224083000_preserve_plaid_transaction_metadata.sql",
 )
 
 
@@ -267,6 +268,81 @@ class SupabaseSyncPostgresTests(unittest.TestCase):
         self.assertEqual(self.cursor(), "cursor-start")
         self.assertEqual(self.execute(
             f"SELECT count(*) FROM public.transactions WHERE item_id = '{self.item}';"
+        ).stdout.strip(), "0")
+
+    def test_metadata_is_inserted_updated_and_overrides_survive(self):
+        self.seed_transaction("modified", override="TRAVEL")
+        self.execute(self.apply_sql([
+            transaction("new", plaid_metadata={
+                "name": "Zelle transfer",
+                "original_description": "ZELLE TO RECIPIENT",
+                "payment_meta": {
+                    "payee": "Recipient",
+                    "payer": None,
+                    "payment_method": "Zelle",
+                },
+                "counterparties": [{
+                    "name": "Recipient",
+                    "entity_id": "recipient-entity",
+                    "confidence_level": "HIGH",
+                }],
+            }),
+        ], [
+            transaction("modified", plaid_metadata={
+                "original_description": "UPDATED DESCRIPTION",
+            }),
+        ], []))
+
+        rows = self.execute(f"""
+            SELECT plaid_transaction_id,
+                   plaid_metadata->>'original_description',
+                   COALESCE(custom_category, '-')
+            FROM public.transactions
+            WHERE item_id = '{self.item}'
+              AND plaid_transaction_id IN ('new', 'modified')
+            ORDER BY plaid_transaction_id;
+        """).stdout.strip().splitlines()
+        self.assertEqual(rows, [
+            "modified|UPDATED DESCRIPTION|TRAVEL",
+            "new|ZELLE TO RECIPIENT|-",
+        ])
+
+    def test_missing_modified_metadata_preserves_existing_metadata(self):
+        self.seed_transaction("modified", override="TRAVEL")
+        self.execute(f"""
+            UPDATE public.transactions
+            SET plaid_metadata = '{{\"original_description\":\"EXISTING\"}}'::jsonb
+            WHERE item_id = '{self.item}'
+              AND plaid_transaction_id = 'modified';
+        """)
+
+        self.execute(self.apply_sql([], [transaction("modified")], []))
+
+        row = self.execute(f"""
+            SELECT plaid_metadata->>'original_description',
+                   custom_category
+            FROM public.transactions
+            WHERE item_id = '{self.item}'
+              AND plaid_transaction_id = 'modified';
+        """).stdout.strip()
+        self.assertEqual(row, "EXISTING|TRAVEL")
+
+    def test_metadata_write_failure_rolls_back_rows_and_cursor(self):
+        batch_id = str(uuid4())
+        invalid_metadata = transaction("invalid", plaid_metadata="not-an-object")
+        result = self.execute(
+            self.apply_sql([invalid_metadata], [], [], batch_id=batch_id),
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid added or modified", result.stderr)
+        self.assertEqual(self.cursor(), "cursor-start")
+        self.assertEqual(self.execute(
+            f"SELECT count(*) FROM public.transactions WHERE item_id = '{self.item}';"
+        ).stdout.strip(), "0")
+        self.assertEqual(self.execute(
+            f"SELECT count(*) FROM public.plaid_sync_batch_receipts WHERE batch_id = '{batch_id}';"
         ).stdout.strip(), "0")
 
     def test_receipt_replays_after_commit_and_rejects_changed_payload(self):

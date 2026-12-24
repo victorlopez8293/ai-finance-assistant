@@ -20,7 +20,7 @@ from app.database import (
 
 from app.dashboard_repository import (
     DashboardReadError,
-    build_transaction_classification_preview,
+    build_transaction_classification_previews,
     get_available_months,
     get_dashboard_data,
     get_monthly_transactions,
@@ -1006,8 +1006,19 @@ def dashboard_data(
 def recent_transactions(
     user: AuthenticatedUser = Depends(get_dashboard_user),
 ):
-
     results = _read_dashboard_data(get_recent_transactions, user)
+    classification_context = {}
+    for month in {
+        date[:7]
+        for row in results
+        if len(row) >= 5
+        and isinstance((date := row[4]), str)
+        and len(date) == 10
+    }:
+        for transaction in monthly_transactions(month, user):
+            classification_context[
+                (transaction.get("item_id"), transaction.get("id"))
+            ] = transaction.get("classification_preview")
 
     data = []
 
@@ -1023,6 +1034,9 @@ def recent_transactions(
             "custom_category": custom_category,
             "category": custom_category or plaid_category,
         }
+        preview = classification_context.get((item_id, transaction_id))
+        if preview is not None:
+            result["classification_preview"] = preview
         if PLAID_SYNC_REVISIONS_ENABLED:
             if len(row) != 8 or isinstance(row[7], bool) or not isinstance(row[7], int) or row[7] < 0:
                 raise HTTPException(status_code=503, detail="Category revision is unavailable.")
@@ -1074,10 +1088,14 @@ def monthly_transactions(
             "account_type": row.get("account_type") or details.get("type"),
             "account_subtype": row.get("account_subtype") or details.get("subtype"),
         }
-        transaction["classification_preview"] = (
-            build_transaction_classification_preview(transaction)
-        )
         transactions.append(transaction)
+    if any(
+        transaction.get("classification_preview") is None
+        for transaction in transactions
+    ):
+        previews = build_transaction_classification_previews(transactions)
+        for transaction, preview in zip(transactions, previews):
+            transaction["classification_preview"] = preview
     return transactions
 
 

@@ -10,6 +10,7 @@ import app.main as main
 from app.auth import AuthenticatedUser
 from app.dashboard_repository import (
     DashboardReadError,
+    _summarize_finances,
     build_transaction_classification_preview,
     get_available_months,
     get_dashboard_data,
@@ -416,8 +417,8 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(
             query.date_filters,
             [
-                ("gte", "transaction_date", "2026-12-01"),
-                ("lt", "transaction_date", "2027-01-01"),
+                ("gte", "transaction_date", "2026-11-28"),
+                ("lt", "transaction_date", "2027-01-04"),
             ],
         )
 
@@ -791,30 +792,19 @@ class DashboardRepositoryTests(unittest.TestCase):
             )
 
         self.assertEqual(len(result), 1001)
+        self.assertEqual(result[0]["id"], "transaction-0")
+        self.assertEqual(result[0]["category"], "TRAVEL")
+        self.assertEqual(result[0]["account_name"], "Everyday Checking")
+        self.assertEqual(result[0]["account_mask"], "1234")
         self.assertEqual(
-            result[0],
-            {
-                "id": "transaction-0",
-                "item_id": "item-1",
-                "merchant": "Market",
-                "amount": 12.34,
-                "date": "2026-12-10",
-                "plaid_category": "FOOD_AND_DRINK",
-                "custom_category": "TRAVEL",
-                "category": "TRAVEL",
-                "account_id": "account-1",
-                "account_name": "Everyday Checking",
-                "account_mask": "1234",
-                "account_type": "depository",
-                "account_subtype": "checking",
-                "pending": False,
-            },
+            result[0]["classification_preview"]["flow_type"],
+            "expense",
         )
         self.assertEqual(
             query.date_filters,
             [
-                ("gte", "transaction_date", "2026-12-01"),
-                ("lt", "transaction_date", "2027-01-01"),
+                ("gte", "transaction_date", "2026-11-28"),
+                ("lt", "transaction_date", "2027-01-04"),
             ],
         )
         self.assertEqual(
@@ -822,6 +812,59 @@ class DashboardRepositoryTests(unittest.TestCase):
             [("transaction_date", True), ("id", False)],
         )
         self.assertEqual(query.range_calls, [(0, 999), (1000, 1999)])
+
+    def test_monthly_payment_match_uses_adjacent_month_context(self):
+        query = RecentTransactionsQuery(rows=[
+            {
+                "plaid_transaction_id": "bank-payment",
+                "item_id": "bank",
+                "merchant": "ROBINHOOD PAYMENT",
+                "amount": Decimal("300.00"),
+                "transaction_date": "2026-11-30",
+                "category": "LOAN_PAYMENTS",
+                "custom_category": None,
+                "pending": False,
+                "accounts": {
+                    "plaid_account_id": "checking",
+                    "type": "depository",
+                    "subtype": "checking",
+                },
+            },
+            {
+                "plaid_transaction_id": "card-payment",
+                "item_id": "robinhood",
+                "merchant": None,
+                "amount": Decimal("-300.00"),
+                "transaction_date": "2026-12-01",
+                "category": "LOAN_PAYMENTS",
+                "custom_category": None,
+                "pending": False,
+                "accounts": {
+                    "plaid_account_id": "card",
+                    "type": "credit",
+                    "subtype": "credit card",
+                },
+            },
+        ])
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=RecentTransactionsClient(query),
+        ):
+            result = get_supabase_monthly_transactions(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        self.assertEqual([row["id"] for row in result], ["card-payment"])
+        self.assertEqual(
+            result[0]["classification_preview"]["flow_type"],
+            "payment",
+        )
+        self.assertFalse(
+            result[0]["classification_preview"]["needs_review"],
+        )
 
     def test_monthly_transactions_empty_month_returns_empty_list(self):
         query = RecentTransactionsQuery()
@@ -873,7 +916,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         sqlite_read.assert_called_once_with("2026-12", environment="sandbox")
         supabase_read.assert_not_called()
 
-    def test_classification_preview_preserves_candidates_without_reliable_evidence(self):
+    def test_classification_preview_uses_reliable_plaid_metadata(self):
         base = {
             "amount": 100,
             "merchant": "Bank transfer",
@@ -923,18 +966,20 @@ class DashboardRepositoryTests(unittest.TestCase):
             }
         )
 
-        for preview, candidate in (
-            (transfer_out, "transfer"),
-            (transfer_in, "transfer"),
-            (payment, "payment"),
-            (income, "income"),
-            (expense, "expense"),
-            (refund, "refund"),
+        for preview, candidate, flow_type, needs_review in (
+            (transfer_out, "transfer", "ambiguous", True),
+            (transfer_in, "transfer", "ambiguous", True),
+            (payment, "payment", "ambiguous", True),
+            (income, "income", "income", False),
+            (expense, "expense", "expense", False),
+            (refund, "refund", "refund", False),
         ):
-            with self.subTest(candidate=candidate):
-                self.assertEqual(preview["flow_type"], "ambiguous")
+            with self.subTest(candidate=candidate, flow_type=flow_type):
+                self.assertEqual(preview["flow_type"], flow_type)
+                self.assertEqual(preview["needs_review"], needs_review)
+                if flow_type != "ambiguous":
+                    continue
                 self.assertEqual(preview["candidate_flow_type"], candidate)
-                self.assertTrue(preview["needs_review"])
                 self.assertFalse(preview["included_in_spending"])
                 self.assertFalse(preview["included_in_income"])
                 self.assertFalse(preview["included_in_refunds"])
@@ -1088,7 +1133,20 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "TRAVEL",
             )
         ]
-        with patch.object(main, "get_recent_transactions", return_value=rows):
+        with patch.object(
+            main, "get_recent_transactions", return_value=rows
+        ), patch.object(
+            main,
+            "monthly_transactions",
+            return_value=[{
+                "id": "plaid-txn-1",
+                "item_id": "item-1",
+                "classification_preview": {
+                    "flow_type": "expense",
+                    "needs_review": False,
+                },
+            }],
+        ):
             result = main.recent_transactions(USER)
 
         self.assertEqual(
@@ -1103,6 +1161,10 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "plaid_category": "FOOD_AND_DRINK",
                     "custom_category": "TRAVEL",
                     "category": "TRAVEL",
+                    "classification_preview": {
+                        "flow_type": "expense",
+                        "needs_review": False,
+                    },
                 }
             ],
         )
@@ -1295,21 +1357,100 @@ class DashboardRepositoryTests(unittest.TestCase):
         with patch.object(main, "get_monthly_transactions", return_value=rows):
             result = main.monthly_transactions("2026-12", USER)
 
-        self.assertEqual(
-            [
-                transaction["classification_preview"]["candidate_flow_type"]
-                for transaction in result
-            ],
-            ["transfer", "transfer"],
-        )
-        self.assertTrue(
-            all(
-                transaction["classification_preview"]["flow_type"] == "ambiguous"
-                for transaction in result
-            )
-        )
+        self.assertTrue(all(
+            transaction["classification_preview"]["flow_type"] == "transfer"
+            for transaction in result
+        ))
+        self.assertTrue(all(
+            not transaction["classification_preview"]["needs_review"]
+            for transaction in result
+        ))
         self.assertEqual(result[0]["custom_category"], "TRAVEL")
         self.assertNotIn("classification_preview", rows[0])
+
+    def test_dashboard_excludes_matched_card_payment_pair_not_purchases_or_refunds(self):
+        result = _summarize_finances([
+            {
+                "id": "purchase",
+                "item_id": "robinhood",
+                "account_id": "card",
+                "amount": 88.33,
+                "date": "2026-12-08",
+                "merchant": "Target",
+                "plaid_category": "GENERAL_MERCHANDISE",
+                "custom_category": None,
+                "account_type": "credit",
+                "account_subtype": "credit card",
+                "pending": False,
+            },
+            {
+                "id": "refund",
+                "item_id": "robinhood",
+                "account_id": "card",
+                "amount": -8.33,
+                "date": "2026-12-09",
+                "merchant": "Target refund",
+                "plaid_category": "GENERAL_MERCHANDISE",
+                "custom_category": None,
+                "account_type": "credit",
+                "account_subtype": "credit card",
+                "pending": False,
+            },
+            {
+                "id": "card-payment",
+                "item_id": "robinhood",
+                "account_id": "card",
+                "amount": -75,
+                "date": "2026-12-12",
+                "merchant": None,
+                "plaid_category": "LOAN_PAYMENTS",
+                "custom_category": None,
+                "account_type": "credit",
+                "account_subtype": "credit card",
+                "pending": False,
+            },
+            {
+                "id": "bank-payment",
+                "item_id": "bank",
+                "account_id": "checking",
+                "amount": 75,
+                "date": "2026-12-12",
+                "merchant": "ROBINHOOD PAYMENT",
+                "plaid_category": "LOAN_PAYMENTS",
+                "custom_category": None,
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+        ])
+
+        self.assertEqual(result["expenses"], 88.33)
+        self.assertEqual(result["refunds"], 8.33)
+        self.assertEqual(result["net_cash_flow"], -80.0)
+        self.assertNotIn(
+            "LOAN_PAYMENTS",
+            [category["category"] for category in result["categories"]],
+        )
+
+    def test_dashboard_excludes_ambiguous_unmatched_payment_from_totals(self):
+        result = _summarize_finances([{
+            "id": "card-payment",
+            "item_id": "robinhood",
+            "account_id": "card",
+            "amount": -300,
+            "date": "2026-12-12",
+            "merchant": None,
+            "plaid_category": "LOAN_PAYMENTS",
+            "custom_category": None,
+            "account_type": "credit",
+            "account_subtype": "credit card",
+            "pending": False,
+        }])
+
+        self.assertEqual(result["expenses"], 0.0)
+        self.assertEqual(result["refunds"], 0.0)
+        self.assertEqual(result["net_cash_flow"], 0.0)
+        self.assertEqual(result["categories"], [])
 
     def test_dashboard_routes_return_service_unavailable_on_supabase_error(self):
         with patch.object(

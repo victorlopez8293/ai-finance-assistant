@@ -9,6 +9,7 @@ from plaid.model.country_code import CountryCode
 from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
 from plaid.model.accounts_get_request import AccountsGetRequest
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
+from plaid.model.transactions_sync_request_options import TransactionsSyncRequestOptions
 from plaid.model.item_get_request import ItemGetRequest
 from plaid.model.item_remove_request import ItemRemoveRequest
 from plaid.model.institutions_get_by_id_request import InstitutionsGetByIdRequest
@@ -164,7 +165,14 @@ def remove_item(access_token, environment="sandbox"):
 
 def get_transactions(access_token, environment="sandbox", cursor=None):
 
-    request_fields = {"access_token": access_token}
+    request_fields = {
+        "access_token": access_token,
+        "options": TransactionsSyncRequestOptions(
+            include_original_description=True,
+            include_personal_finance_category=True,
+            include_logo_and_counterparty_beta=True,
+        ),
+    }
     if cursor is not None:
         request_fields["cursor"] = cursor
     request = TransactionsSyncRequest(**request_fields)

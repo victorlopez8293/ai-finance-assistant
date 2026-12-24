@@ -1,7 +1,11 @@
 import unittest
 from decimal import Decimal
 
-from app.transaction_classifier import ClassificationEvidence, classify_transaction
+from app.transaction_classifier import (
+    ClassificationEvidence,
+    classify_transaction,
+    classify_transaction_batch,
+)
 
 
 class TransactionClassifierTests(unittest.TestCase):
@@ -153,6 +157,201 @@ class TransactionClassifierTests(unittest.TestCase):
         self.assertEqual(result.candidate_flow_type, "payment")
         self.assertTrue(result.needs_review)
         self.assertFalse(result.included_in_refunds)
+
+    def test_unique_robinhood_card_payment_pair_is_spending_neutral(self):
+        payment = {
+            "id": "card-payment",
+            "item_id": "robinhood",
+            "account_id": "robinhood-card",
+            "amount": -300,
+            "date": "2026-12-12",
+            "merchant": None,
+            "plaid_category": "LOAN_PAYMENTS",
+            "account_type": "credit",
+            "account_subtype": "credit card",
+            "pending": False,
+        }
+        counterpart = {
+            "id": "bank-payment",
+            "item_id": "bank",
+            "account_id": "checking",
+            "amount": 300,
+            "date": "2026-12-12",
+            "merchant": "ROBINHOOD PAYMENT",
+            "plaid_category": "LOAN_PAYMENTS",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }
+
+        card_result, bank_result = classify_transaction_batch(
+            [payment, counterpart]
+        )
+
+        for result in (card_result, bank_result):
+            self.assertEqual(result.flow_type, "payment")
+            self.assertFalse(result.included_in_spending)
+            self.assertFalse(result.included_in_refunds)
+            self.assertFalse(result.included_in_income)
+            self.assertFalse(result.needs_review)
+
+    def test_unmatched_robinhood_card_payment_requires_review(self):
+        [result] = classify_transaction_batch([{
+            "id": "card-payment",
+            "item_id": "robinhood",
+            "account_id": "robinhood-card",
+            "amount": -300,
+            "date": "2026-12-12",
+            "merchant": None,
+            "plaid_category": "LOAN_PAYMENTS",
+            "account_type": "credit",
+            "account_subtype": "credit card",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.flow_type, "ambiguous")
+        self.assertEqual(result.candidate_flow_type, "payment")
+        self.assertTrue(result.needs_review)
+
+    def test_pending_card_payment_pair_requires_review_on_both_sides(self):
+        rows = [
+            {
+                "item_id": "robinhood",
+                "account_id": "card",
+                "amount": -300,
+                "date": "2026-12-12",
+                "plaid_category": "LOAN_PAYMENTS",
+                "account_type": "credit",
+                "account_subtype": "credit card",
+                "pending": True,
+            },
+            {
+                "item_id": "bank",
+                "account_id": "checking",
+                "amount": 300,
+                "date": "2026-12-12",
+                "plaid_category": "LOAN_PAYMENTS",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+        ]
+
+        results = classify_transaction_batch(rows)
+
+        self.assertTrue(all(result.flow_type == "ambiguous" for result in results))
+        self.assertTrue(all(result.needs_review for result in results))
+
+    def test_robinhood_purchase_is_expense_from_plaid_category(self):
+        [result] = classify_transaction_batch([{
+            "amount": 88.33,
+            "merchant": "Target",
+            "plaid_category": "GENERAL_MERCHANDISE",
+            "account_type": "credit",
+            "account_subtype": "credit card",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.flow_type, "expense")
+        self.assertTrue(result.included_in_spending)
+        self.assertFalse(result.needs_review)
+
+    def test_preserved_expense_rules_override_payment_and_transfer_candidates(self):
+        rows = [
+            {
+                "amount": 250,
+                "merchant": "PENNYMAC MORTGAGE",
+                "plaid_category": "LOAN_PAYMENTS",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "amount": 175,
+                "merchant": "ZELLE CHILD SUPPORT",
+                "plaid_category": "TRANSFER_OUT",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+        ]
+
+        results = classify_transaction_batch(rows)
+
+        self.assertTrue(all(result.flow_type == "expense" for result in results))
+        self.assertTrue(all(result.included_in_spending for result in results))
+
+    def test_brokerage_contribution_pair_is_transfer_and_neutral(self):
+        rows = [
+            {
+                "item_id": "checking",
+                "account_id": "checking-account",
+                "amount": 500,
+                "date": "2026-12-10",
+                "merchant": "ROBINHOOD CONTRIBUTION",
+                "plaid_category": "TRANSFER_OUT",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "item_id": "brokerage",
+                "account_id": "brokerage-account",
+                "amount": -500,
+                "date": "2026-12-10",
+                "merchant": "ACH CONTRIBUTION",
+                "plaid_category": "TRANSFER_IN",
+                "account_type": "investment",
+                "account_subtype": "brokerage",
+                "pending": False,
+            },
+        ]
+
+        for result in classify_transaction_batch(rows):
+            self.assertEqual(result.flow_type, "transfer")
+            self.assertFalse(result.included_in_spending)
+            self.assertFalse(result.included_in_income)
+
+    def test_paycheck_and_genuine_refund_keep_their_flows(self):
+        rows = [
+            {
+                "amount": -2500,
+                "merchant": "EMPLOYER PAYROLL",
+                "plaid_category": "INCOME",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "amount": -42,
+                "merchant": "Merchant refund",
+                "plaid_category": "GENERAL_MERCHANDISE",
+                "account_type": "credit",
+                "account_subtype": "credit card",
+                "pending": False,
+            },
+        ]
+
+        income, refund = classify_transaction_batch(rows)
+
+        self.assertEqual(income.flow_type, "income")
+        self.assertTrue(income.included_in_income)
+        self.assertEqual(refund.flow_type, "refund")
+        self.assertTrue(refund.included_in_refunds)
+
+    def test_custom_override_changes_display_without_changing_flow(self):
+        [result] = classify_transaction_batch([{
+            "amount": 50,
+            "merchant": "PENNYMAC MORTGAGE",
+            "plaid_category": "LOAN_PAYMENTS",
+            "custom_category": "HOME_IMPROVEMENT",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.flow_type, "expense")
+        self.assertEqual(result.display_category, "HOME_IMPROVEMENT")
 
     def test_genuine_merchant_refund_requires_linked_original(self):
         result = self.classify(

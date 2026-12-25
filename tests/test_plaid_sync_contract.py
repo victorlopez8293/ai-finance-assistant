@@ -57,6 +57,8 @@ class PlaidSyncContractTests(unittest.TestCase):
             "PLAID_ENV": "sandbox",
             "DASHBOARD_PLAID_ENV": "sandbox",
             "DASHBOARD_DATA_SOURCE": "sqlite",
+            "PLAID_SYNC_TOMBSTONES_ENABLED": "false",
+            "PLAID_SYNC_REVISIONS_ENABLED": "false",
             "PLAID_CLIENT_ID": "synthetic-client",
             "PLAID_SECRET": "synthetic-secret",
             "PLAID_SANDBOX_CLIENT_ID": "synthetic-client",

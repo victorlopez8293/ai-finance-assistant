@@ -132,6 +132,7 @@ class SyntheticSupabase:
                 "date": entry["date"],
                 "category": (entry.get("personal_finance_category") or {}).get("primary") or "Unknown",
                 "custom_category": old["custom_category"] if old else None,
+                "custom_flow_type": old["custom_flow_type"] if old else None,
                 "excluded_from_dashboard": old["excluded_from_dashboard"] if old else False,
                 "pending": entry["pending"], "plaid_removed": False,
             }
@@ -146,6 +147,8 @@ class SyntheticSupabase:
                 and source["account_id"] == entry["account_id"]
             ):
                 updated[key]["custom_category"] = source["custom_category"]
+                if updated[key]["custom_flow_type"] is None:
+                    updated[key]["custom_flow_type"] = source["custom_flow_type"]
         for ident in removed:
             if (item_id, ident) in updated:
                 updated[(item_id, ident)]["plaid_removed"] = True

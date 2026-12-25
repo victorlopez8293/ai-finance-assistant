@@ -17,6 +17,12 @@ USER_ID = "synthetic-user"
 ITEM_ID = "synthetic-item"
 ACCOUNT_ID = "synthetic-account"
 ACCESS_TOKEN = "synthetic-access-token"
+FLOW_OVERRIDE_MIGRATION = (
+    Path(__file__).resolve().parent.parent
+    / "supabase"
+    / "migrations"
+    / "20261225163500_transaction_flow_overrides.sql"
+)
 
 
 def transaction(transaction_id, amount=10, pending=False, **extra):
@@ -49,6 +55,52 @@ def plaid_error(code):
 
 
 class PlaidSyncContractTests(unittest.TestCase):
+    def test_flow_migration_hides_legacy_sync_implementation(self):
+        sql = FLOW_OVERRIDE_MIGRATION.read_text(encoding="utf-8")
+
+        self.assertIn(
+            "REVOKE ALL ON FUNCTION "
+            "public.apply_plaid_sync_batch_without_flow_overrides(",
+            sql,
+        )
+        legacy_revoke = sql.split(
+            "REVOKE ALL ON FUNCTION "
+            "public.apply_plaid_sync_batch_without_flow_overrides(",
+            1,
+        )[1].split(";", 1)[0]
+        self.assertIn("PUBLIC, anon, authenticated, service_role", legacy_revoke)
+        wrapper = sql.split(
+            "CREATE FUNCTION public.apply_plaid_sync_batch(",
+            1,
+        )[1]
+        self.assertIn("SECURITY DEFINER", wrapper.split("$function$", 1)[0])
+
+    def test_flow_migration_requires_mutually_unique_pair_candidates(self):
+        sql = FLOW_OVERRIDE_MIGRATION.read_text(encoding="utf-8")
+
+        self.assertIn("CREATE FUNCTION public.transaction_has_unique_flow_pair", sql)
+        self.assertIn("payment_edges AS", sql)
+        self.assertIn("transfer_edges AS", sql)
+        self.assertIn("left_option.left_id = selected.left_id", sql)
+        self.assertIn("right_reference.right_id = selected.right_id", sql)
+        self.assertIn(
+            "REVOKE ALL ON FUNCTION "
+            "public.transaction_has_unique_flow_pair(uuid, uuid, text)",
+            sql,
+        )
+
+    def test_flow_migration_adds_custom_flow_to_replica_snapshot(self):
+        sql = FLOW_OVERRIDE_MIGRATION.read_text(encoding="utf-8")
+
+        self.assertIn(
+            "'custom_flow_type', transaction.custom_flow_type",
+            sql,
+        )
+        self.assertIn(
+            "CREATE OR REPLACE FUNCTION public.get_sqlite_replica_snapshot",
+            sql,
+        )
+
     @classmethod
     def setUpClass(cls):
         cls.stack = ExitStack()

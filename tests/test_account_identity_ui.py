@@ -22,6 +22,34 @@ PRODUCTION_ITEM_ID = "00000000-0000-0000-0000-333333333333"
 HTML_PATH = Path(__file__).resolve().parents[1] / "app" / "templates" / "index.html"
 
 
+class FinancialFlowUiContractTests(unittest.TestCase):
+    def test_transaction_page_wires_flow_controls_and_reset_api(self):
+        html = HTML_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("Automatic:", html)
+        self.assertIn("Effective:", html)
+        self.assertIn("Correction:", html)
+        self.assertIn("Save correction", html)
+        self.assertIn("Reset to automatic", html)
+        self.assertIn("/flow?${query}", html)
+        self.assertIn("{ method: 'DELETE' }", html)
+        self.assertIn("body: JSON.stringify({ flow_type: flowType })", html)
+        self.assertIn("category_revision", html)
+        self.assertIn("operation_id", html)
+        self.assertIn("Pending transactions are excluded from posted totals.", html)
+        self.assertIn("Protected matched transaction", html)
+
+    def test_flow_choices_follow_account_direction_safeguards(self):
+        html = HTML_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("if (amount < 0)", html)
+        self.assertIn("options.unshift('income')", html)
+        self.assertIn("options.push('payment')", html)
+        self.assertIn("const options = ['expense', 'transfer']", html)
+        self.assertIn("preview.automatic_flow_type === 'payment'", html)
+        self.assertIn("preview.automatic_flow_type === 'transfer'", html)
+
+
 @unittest.skipUnless(sync_playwright, "Playwright is required for browser tests")
 class AccountIdentityBrowserTests(unittest.TestCase):
     @classmethod
@@ -70,7 +98,9 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         self.monthly_requests = []
         self.transaction_categories = []
         self.transaction_edits = []
+        self.flow_edits = []
         self.transaction_edit_error = None
+        self.flow_edit_error = None
         self.dashboard_requests = []
         self.context = self.browser.new_context(service_workers="block")
         self.page = self.context.new_page()
@@ -154,6 +184,41 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                 "transaction_id": transaction_id,
                 "category": selected,
                 "custom_category": selected,
+            }
+        elif request.method in {"PATCH", "DELETE"} and "/flow" in url.path:
+            transaction_id = url.path.split("/")[2]
+            selected = (
+                request.post_data_json.get("flow_type")
+                if request.method == "PATCH"
+                else None
+            )
+            self.flow_edits.append((request.method, transaction_id, selected))
+            if self.flow_edit_error:
+                route.fulfill(
+                    status=409 if "changed" in self.flow_edit_error.lower() else 503,
+                    content_type="application/json",
+                    body=json.dumps({"detail": self.flow_edit_error}),
+                )
+                return
+            for transactions in self.monthly_transactions.values():
+                for transaction in transactions:
+                    if transaction["id"] == transaction_id:
+                        transaction["custom_flow_type"] = selected
+                        preview = transaction["classification_preview"]
+                        preview["custom_flow_type"] = selected
+                        preview["flow_type"] = (
+                            selected or preview["automatic_flow_type"]
+                        )
+                        preview["needs_review"] = False if selected else True
+                        transaction["category_revision"] += 1
+            data = {
+                "transaction_id": transaction_id,
+                "custom_flow_type": selected,
+                "automatic_flow_type": "transfer",
+                "flow_type": selected or "transfer",
+                "effective_flow_type": selected or "transfer",
+                "is_flow_override": selected is not None,
+                "category_revision": 2,
             }
         elif request.method in {"POST", "DELETE"} and url.path.startswith("/plaid-items/"):
             self.mutations.append((request.method, url.path, request.post_data_json))
@@ -289,12 +354,17 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                     "date": "2026-12-20",
                     "plaid_category": "INCOME",
                     "custom_category": None,
+                    "custom_flow_type": None,
                     "category": "INCOME",
                     "account_name": "Everyday Checking",
                     "account_mask": "1234",
                     "pending": False,
+                    "account_type": "depository",
+                    "category_revision": 0,
                     "classification_preview": {
                         "flow_type": "ambiguous",
+                        "automatic_flow_type": "ambiguous",
+                        "custom_flow_type": None,
                         "candidate_flow_type": "income",
                         "needs_review": True,
                     },
@@ -307,12 +377,17 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                     "date": "2026-12-02",
                     "plaid_category": "FOOD_AND_DRINK",
                     "custom_category": "GENERAL_MERCHANDISE",
+                    "custom_flow_type": None,
                     "category": "GENERAL_MERCHANDISE",
                     "account_name": "Everyday Checking",
                     "account_mask": "1234",
                     "pending": True,
+                    "account_type": "depository",
+                    "category_revision": 0,
                     "classification_preview": {
                         "flow_type": "ambiguous",
+                        "automatic_flow_type": "ambiguous",
+                        "custom_flow_type": None,
                         "candidate_flow_type": "expense",
                         "needs_review": True,
                     },
@@ -358,6 +433,12 @@ class AccountIdentityBrowserTests(unittest.TestCase):
                 "#monthly-transactions .transaction-category-select"
             ).first.is_enabled()
         )
+        self.assertEqual(
+            self.page.locator(
+                "#monthly-transactions .transaction-flow-control"
+            ).count(),
+            2,
+        )
 
         salary_row = self.page.locator(
             "#monthly-transactions .transaction-row"
@@ -370,6 +451,41 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         )
         self.assertIn("TRAVEL", salary_row.inner_text())
         self.assertIn("Income candidate", salary_row.inner_text())
+
+        salary_row.locator(".transaction-flow-select").select_option("income")
+        salary_row.get_by_role("button", name="Save correction").click()
+        self.page.get_by_text("Financial classification updated.").wait_for()
+        self.assertEqual(
+            self.flow_edits[-1],
+            ("PATCH", "newer", "income"),
+        )
+        self.assertIn("Correction: Active", salary_row.inner_text())
+        self.assertIn("Effective: Income", salary_row.inner_text())
+        self.assertIn("TRAVEL", salary_row.inner_text())
+
+        salary_row.get_by_role(
+            "button", name="Reset to automatic"
+        ).click()
+        self.page.get_by_text(
+            "Transaction classification reset to automatic."
+        ).wait_for()
+        self.assertEqual(
+            self.flow_edits[-1],
+            ("DELETE", "newer", None),
+        )
+        self.assertIn("Correction: Automatic", salary_row.inner_text())
+
+        self.flow_edit_error = (
+            "The transaction classification changed; refresh and retry."
+        )
+        salary_row.locator(".transaction-flow-select").select_option("expense")
+        salary_row.get_by_role("button", name="Save correction").click()
+        self.page.get_by_text(
+            "The transaction classification changed; refresh and retry."
+        ).wait_for()
+        self.assertIn("Correction: Automatic", salary_row.inner_text())
+        self.assertIn("TRAVEL", salary_row.inner_text())
+        self.flow_edit_error = None
 
         salary_row.locator(".transaction-category-select").select_option(
             "__reset_to_plaid__"
@@ -387,6 +503,14 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         self.assertIn("INCOME", salary_row.inner_text())
         self.assertTrue(
             salary_row.locator(".transaction-category-select").is_enabled()
+        )
+        market_row = self.page.locator(
+            "#monthly-transactions .transaction-row"
+        ).filter(has_text="Market")
+        self.assertTrue(market_row.locator(".transaction-flow-select").is_disabled())
+        self.assertIn(
+            "Pending transactions are excluded from posted totals.",
+            market_row.inner_text(),
         )
 
         self.page.locator('[data-page="dashboard"]').click()
@@ -406,6 +530,80 @@ class AccountIdentityBrowserTests(unittest.TestCase):
 
         self.page.set_viewport_size({"width": 1280, "height": 900})
         self.assertTrue(self.page.locator("#bottom-nav").is_visible())
+        self.assertTrue(self.page.evaluate(
+            "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+        ))
+
+    def test_matched_payment_and_transfer_controls_are_protected(self):
+        self.months = ["2026-12"]
+        self.transaction_categories = ["LOAN_PAYMENTS", "TRANSFER_OUT"]
+        self.monthly_transactions = {
+            "2026-12": [
+                {
+                    "id": "card-payment",
+                    "item_id": PRODUCTION_ITEM_ID,
+                    "merchant": "Card payment",
+                    "amount": -300,
+                    "date": "2026-12-12",
+                    "plaid_category": "LOAN_PAYMENTS",
+                    "custom_category": None,
+                    "custom_flow_type": None,
+                    "category": "LOAN_PAYMENTS",
+                    "account_name": "Card",
+                    "account_type": "credit",
+                    "category_revision": 0,
+                    "pending": False,
+                    "classification_preview": {
+                        "flow_type": "payment",
+                        "automatic_flow_type": "payment",
+                        "custom_flow_type": None,
+                        "candidate_flow_type": None,
+                        "needs_review": False,
+                    },
+                },
+                {
+                    "id": "internal-transfer",
+                    "item_id": PRODUCTION_ITEM_ID,
+                    "merchant": "Internal transfer",
+                    "amount": 500,
+                    "date": "2026-12-11",
+                    "plaid_category": "TRANSFER_OUT",
+                    "custom_category": None,
+                    "custom_flow_type": None,
+                    "category": "TRANSFER_OUT",
+                    "account_name": "Checking",
+                    "account_type": "depository",
+                    "category_revision": 0,
+                    "pending": False,
+                    "classification_preview": {
+                        "flow_type": "transfer",
+                        "automatic_flow_type": "transfer",
+                        "custom_flow_type": None,
+                        "candidate_flow_type": None,
+                        "needs_review": False,
+                    },
+                },
+            ]
+        }
+        self.page.set_viewport_size({"width": 375, "height": 812})
+        self._open_dashboard()
+        self.page.locator("#view-all-transactions").click()
+        self.page.locator("#monthly-transactions").get_by_text(
+            "Card payment"
+        ).wait_for()
+
+        controls = self.page.locator(
+            "#monthly-transactions .transaction-flow-control"
+        )
+        self.assertEqual(controls.count(), 2)
+        for index in range(2):
+            control = controls.nth(index)
+            self.assertTrue(control.locator("select").is_disabled())
+            self.assertIn(
+                "Protected matched transaction",
+                control.inner_text(),
+            )
+            self.assertEqual(control.locator("option").count(), 1)
         self.assertTrue(self.page.evaluate(
             "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         ))

@@ -31,6 +31,14 @@ class SupabaseCategoryConflictError(SupabaseWriteError):
     pass
 
 
+class SupabaseFlowConflictError(SupabaseWriteError):
+    pass
+
+
+class SupabaseFlowValidationError(SupabaseWriteError):
+    pass
+
+
 class SupabaseReadError(Exception):
     pass
 
@@ -410,6 +418,40 @@ def compare_and_set_supabase_category(
     return revision
 
 
+def compare_and_set_supabase_flow(
+    access_token, operation_id, item_id, environment, transaction_id,
+    expected_revision, flow_type,
+):
+    try:
+        response = _execute(
+            get_supabase_user_client(access_token).rpc(
+                "compare_and_set_transaction_flow",
+                {
+                    "p_operation_id": operation_id,
+                    "p_item_id": item_id,
+                    "p_environment": environment,
+                    "p_transaction_id": transaction_id,
+                    "p_expected_revision": expected_revision,
+                    "p_flow_type": flow_type,
+                },
+            ),
+            "revision-checked flow edit",
+        )
+    except SupabaseWriteError as error:
+        if isinstance(error.__cause__, APIError) and error.__cause__.code == "40001":
+            raise SupabaseFlowConflictError("The transaction flow has changed.") from error
+        if isinstance(error.__cause__, APIError) and error.__cause__.code == "P0001":
+            raise SupabaseFlowValidationError(
+                "The financial-flow correction is not valid for this transaction."
+            ) from error
+        raise
+    result = response.data
+    revision = result.get("category_revision") if isinstance(result, dict) else None
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise SupabaseWriteError("Supabase returned an invalid flow edit receipt.")
+    return revision
+
+
 def get_supabase_recent_transactions(user_id, access_token):
     if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
         raise SupabaseReadError(
@@ -422,7 +464,7 @@ def get_supabase_recent_transactions(user_id, access_token):
             client.table("transactions")
             .select(
                 "plaid_transaction_id,item_id,merchant,amount,"
-                "transaction_date,category,custom_category,"
+                "transaction_date,category,custom_category,custom_flow_type,"
                 + ("category_revision," if PLAID_SYNC_REVISIONS_ENABLED else "")
                 + "plaid_items!transactions_item_owner_fk!inner(environment)"
             )
@@ -447,6 +489,7 @@ def get_supabase_recent_transactions(user_id, access_token):
             transaction.get("transaction_date"),
             transaction.get("category"),
             transaction.get("custom_category"),
+            transaction.get("custom_flow_type"),
         ) + ((transaction.get("category_revision"),) if PLAID_SYNC_REVISIONS_ENABLED else ())
         for transaction in response.data
     ]

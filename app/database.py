@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from app.settings import (
@@ -118,6 +119,7 @@ def _create_transactions_table(cursor, table_name="transactions"):
             currency_code TEXT,
             category TEXT,
             custom_category TEXT,
+            custom_flow_type TEXT,
             excluded_from_dashboard INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (environment, item_id, id)
         )
@@ -167,6 +169,11 @@ def _migrate_transactions_table(cursor):
         if "custom_category" in column_names
         else "NULL"
     )
+    custom_flow_type_expression = (
+        "custom_flow_type"
+        if "custom_flow_type" in column_names
+        else "NULL"
+    )
     excluded_expression = (
         "excluded_from_dashboard"
         if "excluded_from_dashboard" in column_names
@@ -190,6 +197,7 @@ def _migrate_transactions_table(cursor):
             currency_code,
             category,
             custom_category,
+            custom_flow_type,
             excluded_from_dashboard
         )
         SELECT
@@ -202,6 +210,7 @@ def _migrate_transactions_table(cursor):
             {currency_expression},
             category,
             {custom_category_expression},
+            {custom_flow_type_expression},
             {excluded_expression}
         FROM transactions
         """
@@ -224,6 +233,10 @@ def create_tables():
         if "custom_category" not in transaction_columns:
             cursor.execute(
                 "ALTER TABLE transactions ADD COLUMN custom_category TEXT"
+            )
+        if "custom_flow_type" not in transaction_columns:
+            cursor.execute(
+                "ALTER TABLE transactions ADD COLUMN custom_flow_type TEXT"
             )
         if "excluded_from_dashboard" not in transaction_columns:
             cursor.execute(
@@ -357,7 +370,8 @@ def get_recent_transactions(environment="sandbox"):
                 amount,
                 transaction_date,
                 category,
-                custom_category
+                custom_category,
+                custom_flow_type
             FROM transactions
             WHERE environment = ?
               AND excluded_from_dashboard = 0
@@ -410,6 +424,7 @@ def get_monthly_transactions(month, environment="sandbox"):
                 transactions.transaction_date,
                 transactions.category,
                 transactions.custom_category,
+                transactions.custom_flow_type,
                 {account_fields}
             FROM transactions
             {account_join}
@@ -440,6 +455,7 @@ def get_monthly_transaction_context(month, environment="sandbox"):
                     transactions.transaction_date,
                     transactions.category,
                     transactions.custom_category,
+                    transactions.custom_flow_type,
                     transactions.currency_code,
                     sync_state.pending,
                     sync_state.plaid_account_id,
@@ -475,6 +491,7 @@ def get_monthly_transaction_context(month, environment="sandbox"):
                     transaction_date,
                     category,
                     custom_category,
+                    custom_flow_type,
                     currency_code,
                     NULL,
                     NULL,
@@ -491,6 +508,168 @@ def get_monthly_transaction_context(month, environment="sandbox"):
                 (environment, month),
             )
         return _finish_dashboard_read(conn, environment, cursor.fetchall())
+    finally:
+        conn.close()
+
+
+def get_dashboard_transaction_context(month=None, environment="sandbox"):
+    conn = get_connection()
+    try:
+        _begin_dashboard_read(conn, environment)
+        if month:
+            try:
+                start = datetime.strptime(month + "-01", "%Y-%m-%d")
+            except ValueError:
+                return _finish_dashboard_read(conn, environment, [])
+            next_month = (
+                datetime(start.year + 1, 1, 1)
+                if start.month == 12
+                else datetime(start.year, start.month + 1, 1)
+            )
+            start_bound = (start - timedelta(days=3)).strftime("%Y-%m-%d")
+            end_bound = (next_month + timedelta(days=3)).strftime("%Y-%m-%d")
+            date_filter = "AND transactions.transaction_date >= ? AND transactions.transaction_date < ?"
+            date_params = (start_bound, end_bound)
+        else:
+            date_filter = ""
+            date_params = ()
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            account_fields = (
+                "sync_state.plaid_account_id, "
+                "replica_account.account_relationship_id, "
+                "replica_account.account_type, "
+                "replica_account.account_subtype, "
+                "replica_account.currency_code"
+            )
+            pending_field = "sync_state.pending"
+            account_join = """
+                LEFT JOIN sync_transaction_state AS sync_state
+                  ON sync_state.environment = transactions.environment
+                 AND sync_state.item_id = transactions.item_id
+                 AND sync_state.transaction_id = transactions.id
+                LEFT JOIN replica_accounts AS replica_account
+                  ON replica_account.environment = transactions.environment
+                 AND replica_account.item_id = transactions.item_id
+                 AND replica_account.plaid_account_id = sync_state.plaid_account_id
+                 AND replica_account.user_id = ?
+            """
+            params = (
+                SUPABASE_USER_ID,
+                environment,
+                *date_params,
+            )
+        else:
+            account_fields = "NULL, NULL, NULL, NULL, NULL"
+            pending_field = "NULL"
+            account_join = ""
+            params = (environment, *date_params)
+        rows = conn.execute(
+            f"""
+            SELECT
+                transactions.id,
+                transactions.item_id,
+                transactions.amount,
+                transactions.transaction_date,
+                transactions.category,
+                transactions.custom_category,
+                transactions.custom_flow_type,
+                transactions.currency_code,
+                {pending_field},
+                {account_fields}
+            FROM transactions
+            {account_join}
+            WHERE transactions.environment = ?
+              AND transactions.excluded_from_dashboard = 0
+              {_active_transaction_filter()}
+              {date_filter}
+            ORDER BY transactions.transaction_date, transactions.id
+            """,
+            params,
+        ).fetchall()
+        return _finish_dashboard_read(conn, environment, rows)
+    finally:
+        conn.close()
+
+
+def get_transaction_classification_context(
+    transaction_id,
+    item_id,
+    environment="sandbox",
+):
+    conn = get_connection()
+    try:
+        _begin_dashboard_read(conn, environment)
+        date_row = conn.execute(
+            f"""
+            SELECT transaction_date
+            FROM transactions
+            WHERE environment = ? AND item_id = ? AND id = ?
+              {_active_transaction_filter()}
+              AND excluded_from_dashboard = 0
+            """,
+            (environment, item_id, transaction_id),
+        ).fetchone()
+        if not date_row:
+            return _finish_dashboard_read(conn, environment, [])
+        date_params = (
+            date_row[0],
+            date_row[0],
+        )
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            account_fields = (
+                "sync_state.plaid_account_id, "
+                "replica_account.account_relationship_id, "
+                "replica_account.account_type, "
+                "replica_account.account_subtype, "
+                "replica_account.currency_code"
+            )
+            account_join = """
+                LEFT JOIN sync_transaction_state AS sync_state
+                  ON sync_state.environment = transactions.environment
+                 AND sync_state.item_id = transactions.item_id
+                 AND sync_state.transaction_id = transactions.id
+                LEFT JOIN replica_accounts AS replica_account
+                  ON replica_account.environment = transactions.environment
+                 AND replica_account.item_id = transactions.item_id
+                 AND replica_account.plaid_account_id = sync_state.plaid_account_id
+                 AND replica_account.user_id = ?
+            """
+            params = (
+                SUPABASE_USER_ID,
+                environment,
+                *date_params,
+            )
+            pending_field = "sync_state.pending"
+        else:
+            account_fields = "NULL, NULL, NULL, NULL, NULL"
+            account_join = ""
+            pending_field = "NULL"
+            params = (environment, *date_params)
+        rows = conn.execute(
+            f"""
+            SELECT
+                transactions.id,
+                transactions.item_id,
+                transactions.amount,
+                transactions.transaction_date,
+                transactions.category,
+                transactions.custom_category,
+                transactions.custom_flow_type,
+                transactions.currency_code,
+                {pending_field},
+                {account_fields}
+            FROM transactions
+            {account_join}
+            WHERE transactions.environment = ?
+              AND transactions.excluded_from_dashboard = 0
+              {_active_transaction_filter()}
+              AND transactions.transaction_date >= date(?, '-3 days')
+              AND transactions.transaction_date <= date(?, '+3 days')
+            ORDER BY transactions.transaction_date, transactions.id
+            """,
+            params,
+        ).fetchall()
+        return _finish_dashboard_read(conn, environment, rows)
     finally:
         conn.close()
 

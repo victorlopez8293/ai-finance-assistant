@@ -817,6 +817,69 @@
             font-size: .74rem;
         }
 
+        .transaction-flow-control {
+            display: grid;
+            width: min(100%, 420px);
+            gap: 7px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: #f7f9f7;
+        }
+
+        .transaction-flow-summary {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 5px 14px;
+            color: #67746c;
+            font-size: .75rem;
+        }
+
+        .transaction-flow-summary strong {
+            color: #35433b;
+            font-weight: 600;
+        }
+
+        .transaction-flow-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .transaction-flow-select {
+            min-width: 145px;
+            flex: 1;
+            padding: 7px 28px 7px 9px;
+            font-size: .82rem;
+        }
+
+        .transaction-flow-button {
+            padding: 7px 10px;
+            border: 1px solid #315c4b;
+            border-radius: 8px;
+            background: #315c4b;
+            color: #fff;
+            font-size: .78rem;
+            cursor: pointer;
+        }
+
+        .transaction-flow-button.secondary {
+            border-color: #d8dfda;
+            background: #fff;
+            color: #536159;
+        }
+
+        .transaction-flow-button:disabled {
+            cursor: default;
+            opacity: .5;
+        }
+
+        .transaction-flow-note {
+            color: #805b20;
+            font-size: .75rem;
+            line-height: 1.35;
+        }
+
         .transactions-page {
             display: grid;
             gap: 18px;
@@ -1039,6 +1102,27 @@
 
             .transaction-category-select {
                 max-width: 150px;
+            }
+
+            .transaction-flow-control {
+                width: 100%;
+            }
+
+            .transaction-flow-summary {
+                grid-template-columns: 1fr;
+            }
+
+            .transaction-flow-actions {
+                align-items: stretch;
+            }
+
+            .transaction-flow-select {
+                flex-basis: 100%;
+                max-width: none;
+            }
+
+            .transaction-flow-button {
+                flex: 1;
             }
 
             .monthly-transaction-row {
@@ -2184,6 +2268,82 @@
             });
         });
 
+        const transactionFlowOptions = [
+            { value: 'income', label: 'Income' },
+            { value: 'expense', label: 'Expense' },
+            { value: 'refund', label: 'Refund' },
+            { value: 'payment', label: 'Payment' },
+            { value: 'transfer', label: 'Transfer' }
+        ];
+
+        function flowLabel(flow, candidate = null) {
+            const value = flow === 'ambiguous' ? candidate : flow;
+            if (!value) {
+                return 'Needs classification';
+            }
+            return value.replaceAll('_', ' ')
+                .replace(/(^|\s)\S/g, letter => letter.toUpperCase())
+                + (flow === 'ambiguous' && candidate ? ' candidate' : '');
+        }
+
+        function allowedFlowCorrections(item) {
+            const accountType = String(item.account_type || '').toLowerCase();
+            const amount = Number(item.amount);
+            const supported = ['depository', 'investment', 'credit', 'loan'];
+            if (
+                item.pending
+                || !Number.isFinite(amount)
+                || amount === 0
+                || !supported.includes(accountType)
+            ) {
+                return [];
+            }
+
+            const preview = item.classification_preview || {};
+            if (
+                (preview.automatic_flow_type === 'payment'
+                    || preview.automatic_flow_type === 'transfer')
+                && !preview.needs_review
+            ) {
+                return [];
+            }
+
+            if (amount < 0) {
+                const options = ['refund', 'transfer'];
+                if (accountType === 'depository') {
+                    options.unshift('income');
+                }
+                if (accountType === 'credit' || accountType === 'loan') {
+                    options.push('payment');
+                }
+                return options;
+            }
+
+            const options = ['expense', 'transfer'];
+            if (accountType === 'depository' || accountType === 'investment') {
+                options.push('payment');
+            }
+            return options;
+        }
+
+        function setTransactionEditMessage(message, isError = false) {
+            if (selectedPage === 'transactions') {
+                setTransactionMessage(message, isError);
+            } else {
+                setDashboardMessage(message, isError);
+            }
+        }
+
+        async function updateTransactionAfterFlowEdit() {
+            await Promise.all([
+                loadDashboard(),
+                loadRecentTransactions(),
+                selectedPage === 'transactions'
+                    ? loadMonthlyTransactions()
+                    : Promise.resolve()
+            ]);
+        }
+
         function renderTransactionRows(
             container,
             data,
@@ -2261,7 +2421,7 @@
                             ? `${label}${preview.candidate_flow_type ? ' candidate' : ''} · Needs review`
                             : label;
                     } else {
-                        const category = item.category || item.plaid_category;
+                        const category = item.plaid_category;
                         flowType.textContent = (
                             category === 'TRANSFER_IN' || category === 'TRANSFER_OUT'
                                 ? 'Transfer'
@@ -2382,6 +2542,158 @@
 
                     categoryControl.append(categoryLabel, categorySelect);
                     row.append(categoryControl);
+                }
+                if (allowCategoryEdits && showMonthlyDetails) {
+                    const preview = item.classification_preview || {};
+                    const flowControl = document.createElement('div');
+                    flowControl.className = 'transaction-flow-control';
+
+                    const summary = document.createElement('div');
+                    summary.className = 'transaction-flow-summary';
+                    const automatic = document.createElement('span');
+                    automatic.innerHTML = '<strong>Automatic:</strong> ';
+                    automatic.append(
+                        document.createTextNode(flowLabel(
+                            preview.automatic_flow_type,
+                            preview.candidate_flow_type
+                        ))
+                    );
+                    const effective = document.createElement('span');
+                    effective.innerHTML = '<strong>Effective:</strong> ';
+                    effective.append(document.createTextNode(flowLabel(
+                        preview.flow_type,
+                        preview.candidate_flow_type
+                    )));
+                    const correctionStatus = document.createElement('span');
+                    correctionStatus.innerHTML = '<strong>Correction:</strong> ';
+                    correctionStatus.append(document.createTextNode(
+                        item.custom_flow_type ? 'Active' : 'Automatic'
+                    ));
+                    summary.append(automatic, effective, correctionStatus);
+
+                    const actions = document.createElement('div');
+                    actions.className = 'transaction-flow-actions';
+                    const flowSelect = document.createElement('select');
+                    flowSelect.className = 'transaction-flow-select';
+                    flowSelect.setAttribute(
+                        'aria-label',
+                        `Correct financial classification for ${item.merchant || 'transaction'}`
+                    );
+                    const automaticOption = document.createElement('option');
+                    automaticOption.value = '';
+                    automaticOption.textContent = item.custom_flow_type
+                        ? 'Choose a correction'
+                        : 'Use automatic classification';
+                    automaticOption.disabled = true;
+                    automaticOption.selected = !item.custom_flow_type;
+                    flowSelect.append(automaticOption);
+
+                    const allowed = allowedFlowCorrections(item);
+                    transactionFlowOptions.forEach(flow => {
+                        if (!allowed.includes(flow.value)) {
+                            return;
+                        }
+                        const option = document.createElement('option');
+                        option.value = flow.value;
+                        option.textContent = flow.label;
+                        option.selected = flow.value === item.custom_flow_type;
+                        flowSelect.append(option);
+                    });
+
+                    const saveButton = document.createElement('button');
+                    saveButton.type = 'button';
+                    saveButton.className = 'transaction-flow-button';
+                    saveButton.textContent = 'Save correction';
+                    const resetButton = document.createElement('button');
+                    resetButton.type = 'button';
+                    resetButton.className = 'transaction-flow-button secondary';
+                    resetButton.textContent = 'Reset to automatic';
+
+                    const note = document.createElement('p');
+                    note.className = 'transaction-flow-note';
+                    if (item.pending) {
+                        note.textContent = (
+                            'Pending transactions are excluded from posted totals.'
+                        );
+                    } else if (
+                        (preview.automatic_flow_type === 'payment'
+                            || preview.automatic_flow_type === 'transfer')
+                        && !preview.needs_review
+                    ) {
+                        note.textContent = (
+                            'Protected matched transaction: totals-changing corrections are unavailable.'
+                        );
+                    } else if (allowed.length === 0) {
+                        note.textContent = (
+                            'This transaction needs additional account or direction evidence.'
+                        );
+                    }
+
+                    const controlsUnavailable = (
+                        !Number.isInteger(item.category_revision)
+                        || item.pending
+                        || allowed.length === 0
+                    );
+                    const updateButtonState = () => {
+                        saveButton.disabled = (
+                            controlsUnavailable
+                            || !flowSelect.value
+                            || flowSelect.value === item.custom_flow_type
+                        );
+                        resetButton.disabled = (
+                            !Number.isInteger(item.category_revision)
+                            || !item.custom_flow_type
+                        );
+                    };
+                    flowSelect.disabled = controlsUnavailable;
+                    flowSelect.addEventListener('change', updateButtonState);
+                    updateButtonState();
+
+                    const submitFlow = async (flowType, reset) => {
+                        flowSelect.disabled = true;
+                        saveButton.disabled = true;
+                        resetButton.disabled = true;
+                        setTransactionEditMessage('');
+                        try {
+                            const query = new URLSearchParams({
+                                item_id: item.item_id
+                            });
+                            query.set('expected_revision', item.category_revision);
+                            query.set('operation_id', crypto.randomUUID());
+                            await fetchJson(
+                                `/transactions/${encodeURIComponent(item.id)}/flow?${query}`,
+                                reset
+                                    ? { method: 'DELETE' }
+                                    : {
+                                        method: 'PATCH',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ flow_type: flowType })
+                                    }
+                            );
+                            await updateTransactionAfterFlowEdit();
+                            setTransactionEditMessage(
+                                reset
+                                    ? 'Transaction classification reset to automatic.'
+                                    : 'Financial classification updated.'
+                            );
+                        } catch (error) {
+                            await loadMonthlyTransactions();
+                            setTransactionEditMessage(error.message, true);
+                        }
+                    };
+                    saveButton.addEventListener('click', () => {
+                        void submitFlow(flowSelect.value, false);
+                    });
+                    resetButton.addEventListener('click', () => {
+                        void submitFlow(null, true);
+                    });
+
+                    actions.append(flowSelect, saveButton, resetButton);
+                    flowControl.append(summary, actions);
+                    if (note.textContent) {
+                        flowControl.append(note);
+                    }
+                    row.append(flowControl);
                 }
                 container.append(row);
             });

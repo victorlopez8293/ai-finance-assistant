@@ -25,6 +25,7 @@ from app.dashboard_repository import (
     get_dashboard_data,
     get_monthly_transactions,
     get_recent_transactions,
+    get_transaction_classification,
     get_transactions_by_category,
 )
 from app.auth import (
@@ -62,11 +63,14 @@ from app.settings import (
 from app.supabase_client import (
     SupabaseConnectionError,
     SupabaseCategoryConflictError,
+    SupabaseFlowConflictError,
+    SupabaseFlowValidationError,
     SupabaseNotConfiguredError,
     SupabaseReadError,
     SupabaseWriteError,
     check_supabase_connection,
     compare_and_set_supabase_category,
+    compare_and_set_supabase_flow,
     get_supabase_active_accounts,
     upsert_supabase_account,
     reset_supabase_transaction_category,
@@ -1023,7 +1027,19 @@ def recent_transactions(
     data = []
 
     for row in results:
-        transaction_id, item_id, merchant, amount, date, plaid_category, custom_category = row[:7]
+        (
+            transaction_id,
+            item_id,
+            merchant,
+            amount,
+            date,
+            plaid_category,
+            custom_category,
+        ) = row[:7]
+        if PLAID_SYNC_REVISIONS_ENABLED:
+            custom_flow_type = row[7] if len(row) >= 9 else None
+        else:
+            custom_flow_type = row[7] if len(row) >= 8 else None
         result = {
             "id": transaction_id,
             "item_id": item_id,
@@ -1032,15 +1048,22 @@ def recent_transactions(
             "date": date,
             "plaid_category": plaid_category,
             "custom_category": custom_category,
+            "custom_flow_type": custom_flow_type,
             "category": custom_category or plaid_category,
         }
         preview = classification_context.get((item_id, transaction_id))
         if preview is not None:
             result["classification_preview"] = preview
         if PLAID_SYNC_REVISIONS_ENABLED:
-            if len(row) != 8 or isinstance(row[7], bool) or not isinstance(row[7], int) or row[7] < 0:
+            revision_index = 8 if len(row) >= 9 else 7
+            if (
+                len(row) < revision_index + 1
+                or isinstance(row[revision_index], bool)
+                or not isinstance(row[revision_index], int)
+                or row[revision_index] < 0
+            ):
                 raise HTTPException(status_code=503, detail="Category revision is unavailable.")
-            result["category_revision"] = row[7]
+            result["category_revision"] = row[revision_index]
         data.append(result)
 
     return data
@@ -1129,6 +1152,137 @@ def _revision_category_edit(user, transaction_id, item_id, category, expected_re
         raise HTTPException(
             status_code=503, detail="The category edit or replication requires recovery."
         ) from error
+
+
+def _revision_flow_edit(
+    user,
+    transaction_id,
+    item_id,
+    flow_type,
+    expected_revision,
+    operation_id,
+):
+    if not PLAID_SYNC_REVISIONS_ENABLED or not PLAID_SYNC_TOMBSTONES_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Revision coordination is not fully configured.",
+        )
+    if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+        raise HTTPException(status_code=503, detail="Dashboard environment is invalid.")
+    if expected_revision is None or expected_revision < 0 or operation_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A transaction revision and operation ID are required.",
+        )
+    if DASHBOARD_DATA_SOURCE not in {"sqlite", "supabase"}:
+        raise HTTPException(status_code=503, detail="The dashboard data source is invalid.")
+    try:
+        revision = compare_and_set_supabase_flow(
+            user.access_token,
+            str(operation_id),
+            item_id,
+            DASHBOARD_PLAID_ENV,
+            transaction_id,
+            expected_revision,
+            flow_type,
+        )
+        if DASHBOARD_DATA_SOURCE == "sqlite":
+            reconcile_sqlite(user, DASHBOARD_PLAID_ENV)
+        return revision
+    except SupabaseFlowConflictError as error:
+        raise HTTPException(
+            status_code=409,
+            detail="The transaction classification changed; refresh and retry.",
+        ) from error
+    except SupabaseFlowValidationError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="The financial-flow correction is not valid for this transaction.",
+        ) from error
+    except (SupabaseNotConfiguredError, SupabaseWriteError, ReplicationError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The classification edit or replication requires recovery.",
+        ) from error
+
+
+def _flow_edit_response(user, transaction_id, item_id, custom_flow_type, revision):
+    try:
+        preview = get_transaction_classification(user, transaction_id, item_id)
+    except DashboardReadError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The updated transaction classification could not be reloaded.",
+        ) from error
+    return {
+        "transaction_id": transaction_id,
+        "custom_flow_type": custom_flow_type,
+        "automatic_flow_type": preview.get("automatic_flow_type"),
+        "flow_type": preview.get("flow_type"),
+        "effective_flow_type": preview.get("flow_type"),
+        "is_flow_override": custom_flow_type is not None,
+        "category_revision": revision,
+    }
+
+
+@app.patch("/transactions/{transaction_id}/flow")
+async def set_transaction_flow(
+    transaction_id: str,
+    request: Request,
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+    expected_revision: Optional[int] = None,
+    operation_id: Optional[UUID] = None,
+):
+    try:
+        data = await request.json()
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="A flow type is required.") from error
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=422, detail="A flow type is required.")
+    flow_type = data.get("flow_type")
+    if flow_type not in {"income", "expense", "refund", "payment", "transfer"}:
+        raise HTTPException(status_code=422, detail="Select a supported flow type.")
+    revision = _revision_flow_edit(
+        user,
+        transaction_id,
+        item_id,
+        flow_type,
+        expected_revision,
+        operation_id,
+    )
+    return _flow_edit_response(
+        user,
+        transaction_id,
+        item_id,
+        flow_type,
+        revision,
+    )
+
+
+@app.delete("/transactions/{transaction_id}/flow")
+def reset_transaction_flow(
+    transaction_id: str,
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+    expected_revision: Optional[int] = None,
+    operation_id: Optional[UUID] = None,
+):
+    revision = _revision_flow_edit(
+        user,
+        transaction_id,
+        item_id,
+        None,
+        expected_revision,
+        operation_id,
+    )
+    return _flow_edit_response(
+        user,
+        transaction_id,
+        item_id,
+        None,
+        revision,
+    )
 
 
 @app.patch("/transactions/{transaction_id}/category")

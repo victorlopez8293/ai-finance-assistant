@@ -50,6 +50,7 @@ class RevisionSQLiteTests(unittest.TestCase):
             "account_id": "account", "account_environment": "sandbox",
             "merchant": "Synthetic", "amount": 10, "date": "2026-10-01",
             "category": "FOOD_AND_DRINK", "custom_category": None,
+            "custom_flow_type": None,
             "excluded_from_dashboard": False, "pending": False, "plaid_removed": False,
         }]
         self.stack.enter_context(patch.object(
@@ -91,6 +92,32 @@ class RevisionSQLiteTests(unittest.TestCase):
         self.replication.reconcile_sqlite(self.user, "sandbox")
         self.assertEqual(self.category(), "TRAVEL")
         self.assertEqual(self.db.get_dashboard_transactions(), [(10.0, "FOOD_AND_DRINK", "TRAVEL")])
+
+    def test_flow_edit_invalidates_and_reconciles_with_revision_baseline(self):
+        self.revision += 1
+        self.rows[0]["custom_flow_type"] = "expense"
+        with self.assertRaises(self.db.ReplicaStaleError):
+            self.db.get_transaction_classification_context(
+                "synthetic", ITEM_ID, "sandbox"
+            )
+        self.replication.reconcile_sqlite(self.user, "sandbox")
+        with closing(self.db.get_connection()) as conn:
+            self.assertEqual(
+                conn.execute(
+                    "SELECT custom_flow_type FROM transactions "
+                    "WHERE id = 'synthetic'"
+                ).fetchone()[0],
+                "expense",
+            )
+        with closing(self.db.get_connection()) as conn, conn:
+            conn.execute(
+                "UPDATE transactions SET custom_flow_type = 'transfer' "
+                "WHERE id = 'synthetic'"
+            )
+        self.revision += 1
+        self.rows[0]["custom_flow_type"] = "income"
+        with self.assertRaises(self.replication.ReplicationError):
+            self.replication.reconcile_sqlite(self.user, "sandbox")
 
     def test_independent_local_and_remote_edits_fail_closed(self):
         with closing(self.db.get_connection()) as conn, conn:
@@ -236,6 +263,7 @@ class RevisionPostgresTests(unittest.TestCase):
     def setUpClass(cls):
         pgtest.SupabaseSyncPostgresTests.setUpClass.__func__(cls)
         cls.execute_file(pgtest.MIGRATIONS / "20261217210000_revision_checked_sync.sql")
+        cls.execute_file(pgtest.MIGRATIONS / "20261225163500_transaction_flow_overrides.sql")
         cls.execute("""
             CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql
             AS $$ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
@@ -252,6 +280,16 @@ class RevisionPostgresTests(unittest.TestCase):
         return self.execute(
             f"SET ROLE authenticated; SET request.jwt.claim.sub = '{user or self.user}'; "
             f"SELECT public.compare_and_set_transaction_category('{operation}', "
+            f"'{item or self.item}', '{environment}', '{transaction}', {expected}, {value});",
+            check=check,
+        )
+
+    def flow_edit(self, operation, expected, flow_type, *, user=None, item=None,
+                  environment="sandbox", transaction="target", check=True):
+        value = "NULL" if flow_type is None else "'" + flow_type + "'"
+        return self.execute(
+            f"SET ROLE authenticated; SET request.jwt.claim.sub = '{user or self.user}'; "
+            f"SELECT public.compare_and_set_transaction_flow('{operation}', "
             f"'{item or self.item}', '{environment}', '{transaction}', {expected}, {value});",
             check=check,
         )
@@ -338,6 +376,167 @@ class RevisionPostgresTests(unittest.TestCase):
             f"SELECT count(*) FROM public.category_edit_receipts WHERE operation_id = '{operation}';"
         ).stdout.strip(), "0")
         self.assertIn('"category_revision": 1', self.category_edit(operation, 0, "TRAVEL").stdout)
+
+    def test_flow_cas_retries_resets_and_shares_category_revision(self):
+        self.seed_transaction("target")
+        operation = str(uuid4())
+        category = self.category_edit(str(uuid4()), 0, "TRAVEL")
+        self.assertIn('"category_revision": 1', category.stdout)
+
+        stale = self.flow_edit(str(uuid4()), 0, "expense", check=False)
+        self.assertNotEqual(stale.returncode, 0)
+        first = self.flow_edit(operation, 1, "expense")
+        self.assertIn('"category_revision": 2', first.stdout)
+        self.assertEqual(self.flow_edit(operation, 1, "expense").stdout, first.stdout)
+        self.assertNotEqual(
+            self.flow_edit(operation, 1, "transfer", check=False).returncode,
+            0,
+        )
+        reset = self.flow_edit(str(uuid4()), 2, None)
+        self.assertIn('"category_revision": 3', reset.stdout)
+        self.assertEqual(self.execute(f"""
+            SELECT COALESCE(custom_flow_type, '-')
+            FROM public.transactions WHERE item_id = '{self.item}';
+        """).stdout.strip(), "-")
+
+    def test_flow_authorization_direction_validation_and_direct_update(self):
+        self.seed_transaction("target")
+        other = str(uuid4())
+        self.execute(f"INSERT INTO auth.users (id) VALUES ('{other}');")
+        before = self.revision()
+
+        wrong_user = self.flow_edit(
+            str(uuid4()), 0, "expense", user=other, check=False
+        )
+        wrong_environment = self.flow_edit(
+            str(uuid4()), 0, "expense", environment="production", check=False
+        )
+        wrong_direction = self.flow_edit(
+            str(uuid4()), 0, "income", check=False
+        )
+        invalid_value = self.flow_edit(
+            str(uuid4()), 0, "savings", check=False
+        )
+        direct = self.execute(
+            f"SET ROLE authenticated; SET request.jwt.claim.sub = '{self.user}'; "
+            "UPDATE public.transactions SET custom_flow_type = 'expense' "
+            f"WHERE item_id = '{self.item}';",
+            check=False,
+        )
+
+        self.assertNotEqual(wrong_user.returncode, 0)
+        self.assertNotEqual(wrong_environment.returncode, 0)
+        self.assertNotEqual(wrong_direction.returncode, 0)
+        self.assertNotEqual(invalid_value.returncode, 0)
+        self.assertNotEqual(direct.returncode, 0)
+        self.assertEqual(self.revision(), before)
+        self.assertEqual(self.execute(
+            "SELECT count(*) FROM public.flow_edit_receipts;"
+        ).stdout.strip(), "0")
+
+    def test_sync_preserves_flow_override_and_transfers_pending_correction(self):
+        self.seed_transaction("modified", pending=False)
+        self.seed_transaction("pending", pending=True)
+        self.execute(f"""
+            UPDATE public.transactions SET custom_flow_type = 'expense'
+            WHERE item_id = '{self.item}'
+              AND plaid_transaction_id IN ('modified', 'pending');
+        """)
+        self.execute(self.apply_sql(
+            [pgtest.transaction("posted", pending_transaction_id="pending")],
+            [pgtest.transaction("modified", amount=25)],
+            [{"transaction_id": "pending"}],
+        ))
+        rows = self.execute(f"""
+            SELECT plaid_transaction_id || ':' || custom_flow_type
+            FROM public.transactions
+            WHERE item_id = '{self.item}'
+              AND plaid_transaction_id IN ('modified', 'posted')
+            ORDER BY plaid_transaction_id;
+        """).stdout.splitlines()
+        self.assertEqual(rows, ["modified:expense", "posted:expense"])
+
+    def test_flow_edit_blocks_totals_changes_for_matched_payment(self):
+        self.seed_transaction("target")
+        credit_account = str(uuid4())
+        self.execute(f"""
+            INSERT INTO public.accounts
+                (id, user_id, item_id, plaid_account_id, name, type, subtype)
+            VALUES (
+                '{credit_account}', '{self.user}', '{self.item}',
+                'credit-account', 'Credit card', 'credit', 'credit card'
+            );
+            INSERT INTO public.transactions
+                (user_id, item_id, account_id, plaid_transaction_id, amount,
+                 transaction_date, category, merchant)
+            VALUES (
+                '{self.user}', '{self.item}', '{credit_account}', 'card-payment',
+                -5, '2026-11-30', 'LOAN_PAYMENTS', 'Card payment'
+            );
+            UPDATE public.transactions
+            SET category = 'LOAN_PAYMENTS', merchant = 'Credit card payment'
+            WHERE item_id = '{self.item}' AND plaid_transaction_id = 'target';
+        """)
+
+        edit = self.flow_edit(str(uuid4()), 0, "expense", check=False)
+
+        self.assertNotEqual(edit.returncode, 0)
+        self.assertIn("matched transaction", edit.stderr)
+        self.assertEqual(self.execute(f"""
+            SELECT COALESCE(custom_flow_type, '-')
+            FROM public.transactions
+            WHERE item_id = '{self.item}' AND plaid_transaction_id = 'target';
+        """).stdout.strip(), "-")
+
+    def test_flow_edit_allows_expense_when_payment_match_is_ambiguous(self):
+        self.seed_transaction("target")
+        self.execute(f"""
+            UPDATE public.transactions
+            SET category = 'LOAN_PAYMENTS', merchant = 'Credit card payment'
+            WHERE item_id = '{self.item}' AND plaid_transaction_id = 'target';
+        """)
+        credit_account = str(uuid4())
+        self.execute(f"""
+            INSERT INTO public.accounts
+                (id, user_id, item_id, plaid_account_id, name, type, subtype)
+            VALUES (
+                '{credit_account}', '{self.user}', '{self.item}',
+                'credit-account', 'Credit card', 'credit', 'credit card'
+            );
+            INSERT INTO public.transactions
+                (user_id, item_id, account_id, plaid_transaction_id, amount,
+                 transaction_date, category, merchant)
+            VALUES
+                ('{self.user}', '{self.item}', '{credit_account}', 'card-payment-1',
+                 -5, '2026-11-30', 'LOAN_PAYMENTS', 'Card payment'),
+                ('{self.user}', '{self.item}', '{credit_account}', 'card-payment-2',
+                 -5, '2026-12-01', 'LOAN_PAYMENTS', 'Card payment');
+        """)
+
+        edit = self.flow_edit(str(uuid4()), 0, "expense")
+
+        self.assertIn('"category_revision": 1', edit.stdout)
+        self.assertEqual(self.execute(f"""
+            SELECT custom_flow_type
+            FROM public.transactions
+            WHERE item_id = '{self.item}' AND plaid_transaction_id = 'target';
+        """).stdout.strip(), "expense")
+
+    def test_legacy_sync_implementation_has_no_execute_grants(self):
+        signature = (
+            "public.apply_plaid_sync_batch_without_flow_overrides("
+            "uuid,uuid,uuid,text,text,text,jsonb,jsonb,jsonb)"
+        )
+        for grantee in ("anon", "authenticated", "service_role"):
+            privilege = self.execute(
+                f"SELECT has_function_privilege('{grantee}', '{signature}', 'EXECUTE');"
+            ).stdout.strip()
+            self.assertEqual(privilege, "f")
+        self.assertEqual(self.execute(
+            "SELECT has_function_privilege("
+            "'service_role', 'public.apply_plaid_sync_batch("
+            "uuid,uuid,uuid,text,text,text,jsonb,jsonb,jsonb)', 'EXECUTE');"
+        ).stdout.strip(), "t")
 
     def test_pending_override_and_snapshot_revision(self):
         self.seed_transaction("pending", override="MEDICAL", pending=True)

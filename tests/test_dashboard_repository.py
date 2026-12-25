@@ -21,11 +21,13 @@ from app.dashboard_repository import (
     get_supabase_dashboard_data,
     get_supabase_monthly_transactions,
     get_supabase_transactions_by_category,
+    get_transaction_classification,
     get_transactions_by_category,
 )
 from app.supabase_client import (
     SupabaseNotConfiguredError,
     SupabaseReadError,
+    compare_and_set_supabase_flow,
     get_supabase_recent_transactions,
     reset_supabase_transaction_category,
     update_supabase_transaction_category,
@@ -97,10 +99,19 @@ class RecentTransactionsClient:
     def __init__(self, query):
         self.query = query
         self.table_name = None
+        self.rpc_name = None
+        self.rpc_payload = None
 
     def table(self, name):
         self.table_name = name
         return self.query
+
+    def rpc(self, name, payload):
+        self.rpc_name = name
+        self.rpc_payload = payload
+        return SimpleNamespace(
+            execute=lambda: SimpleNamespace(data=self.query.rows[0])
+        )
 
 
 class DashboardRepositoryTests(unittest.TestCase):
@@ -178,7 +189,7 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(
             query.selected_fields,
             "plaid_transaction_id,item_id,merchant,amount,"
-            "transaction_date,category,custom_category,"
+            "transaction_date,category,custom_category,custom_flow_type,"
             "plaid_items!transactions_item_owner_fk!inner(environment)",
         )
         self.assertEqual(
@@ -202,6 +213,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "2026-12-10",
                     "FOOD_AND_DRINK",
                     "TRAVEL",
+                    None,
                 )
             ],
         )
@@ -507,7 +519,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             "app.dashboard_repository.DASHBOARD_PLAID_ENV",
             "sandbox",
         ), patch(
-            "app.dashboard_repository.get_sqlite_dashboard_transactions",
+            "app.dashboard_repository.get_sqlite_dashboard_transaction_context",
             return_value=rows,
         ) as sqlite_read, patch(
             "app.dashboard_repository.get_supabase_dashboard_data"
@@ -546,6 +558,175 @@ class DashboardRepositoryTests(unittest.TestCase):
             environment="sandbox",
         )
         supabase_read.assert_not_called()
+
+    def test_sqlite_category_overrides_do_not_change_financial_flow(self):
+        original_rows = [
+            (-250.0, "INCOME", None),
+            (-5.0, "GENERAL_MERCHANDISE", None),
+            (20.0, "FOOD_AND_DRINK", None),
+            (100.0, "TRANSFER_OUT", None),
+            (-100.0, "TRANSFER_IN", None),
+        ]
+        overridden_rows = [
+            (-250.0, "INCOME", "TRAVEL"),
+            (-5.0, "GENERAL_MERCHANDISE", "INCOME"),
+            (20.0, "FOOD_AND_DRINK", "MEDICAL"),
+            (100.0, "TRANSFER_OUT", "ENTERTAINMENT"),
+            (-100.0, "TRANSFER_IN", "RENT_AND_UTILITIES"),
+        ]
+
+        original = _summarize_finances(original_rows)
+        overridden = _summarize_finances(overridden_rows)
+
+        for field in ("income", "expenses", "refunds", "net_cash_flow"):
+            self.assertEqual(overridden[field], original[field])
+        self.assertEqual(overridden["income"], 250.0)
+        self.assertEqual(overridden["expenses"], 20.0)
+        self.assertEqual(overridden["refunds"], 5.0)
+        self.assertEqual(
+            {
+                category["category"]
+                for category in overridden["categories"]
+            },
+            {"TRAVEL", "INCOME", "MEDICAL"},
+        )
+
+    def test_sqlite_dashboard_uses_custom_flow_for_effective_totals(self):
+        rows = [
+            (
+                "rent",
+                "item-1",
+                -1500.0,
+                "2026-12-10",
+                "TRANSFER_IN",
+                "RENTAL_INCOME",
+                "income",
+                "USD",
+                0,
+                "account-1",
+                "account-row-1",
+                "depository",
+                "checking",
+                "USD",
+            )
+        ]
+        with patch(
+            "app.dashboard_repository."
+            "DASHBOARD_DATA_SOURCE",
+            "sqlite",
+        ), patch(
+            "app.dashboard_repository.get_sqlite_dashboard_transaction_context",
+            return_value=rows,
+        ):
+            result = get_dashboard_data(USER, "2026-12")
+
+        self.assertEqual(result["income"], 1500.0)
+        self.assertEqual(result["expenses"], 0.0)
+        self.assertEqual(result["categories"][0]["category"], "RENTAL_INCOME")
+        self.assertEqual(result["categories"][0]["income"], 1500.0)
+
+    def test_not_evaluated_category_overrides_do_not_change_financial_flow(self):
+        rows = [
+            {
+                "amount": -250,
+                "plaid_category": "INCOME",
+                "custom_category": "TRAVEL",
+                "account_type": "unsupported",
+            },
+            {
+                "amount": -5,
+                "plaid_category": "GENERAL_MERCHANDISE",
+                "custom_category": "INCOME",
+                "account_type": "unsupported",
+            },
+            {
+                "amount": 20,
+                "plaid_category": "FOOD_AND_DRINK",
+                "custom_category": "MEDICAL",
+                "account_type": "unsupported",
+            },
+            {
+                "amount": 100,
+                "plaid_category": "TRANSFER_OUT",
+                "custom_category": "ENTERTAINMENT",
+                "account_type": "unsupported",
+            },
+        ]
+
+        result = _summarize_finances(rows)
+
+        self.assertEqual(result["income"], 250.0)
+        self.assertEqual(result["expenses"], 20.0)
+        self.assertEqual(result["refunds"], 5.0)
+        self.assertEqual(result["net_cash_flow"], 235.0)
+        self.assertEqual(
+            {
+                category["category"]
+                for category in result["categories"]
+            },
+            {"TRAVEL", "INCOME", "MEDICAL"},
+        )
+
+    def test_custom_flow_corrections_change_totals_without_changing_categories(self):
+        result = _summarize_finances([
+            {
+                "id": "rent",
+                "item_id": "checking",
+                "account_id": "checking-account",
+                "amount": -1500,
+                "date": "2026-12-12",
+                "merchant": "ZELLE FROM TENANT",
+                "plaid_category": "TRANSFER_IN",
+                "custom_category": "RENTAL_INCOME",
+                "custom_flow_type": "income",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "id": "child-support",
+                "item_id": "checking",
+                "account_id": "checking-account",
+                "amount": 700,
+                "date": "2026-12-13",
+                "merchant": "ZELLE CHILD SUPPORT",
+                "plaid_category": "TRANSFER_OUT",
+                "custom_category": "FAMILY_EXPENSES_CHILD_SUPPORT",
+                "custom_flow_type": None,
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "id": "pending-rent",
+                "item_id": "checking",
+                "account_id": "checking-account",
+                "amount": -1500,
+                "date": "2026-12-14",
+                "merchant": "ZELLE FROM TENANT",
+                "plaid_category": "TRANSFER_IN",
+                "custom_category": "RENTAL_INCOME",
+                "custom_flow_type": "income",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": True,
+            },
+        ])
+
+        self.assertEqual(result["income"], 1500.0)
+        self.assertEqual(result["expenses"], 700.0)
+        self.assertEqual(result["refunds"], 0.0)
+        self.assertEqual(result["net_cash_flow"], 800.0)
+        self.assertEqual(
+            {
+                row["category"]: (row["income"], row["expenses"])
+                for row in result["categories"]
+            },
+            {
+                "FAMILY_EXPENSES_CHILD_SUPPORT": (0.0, 700.0),
+                "RENTAL_INCOME": (1500.0, 0.0),
+            },
+        )
 
     def test_invalid_month_returns_empty_supabase_totals(self):
         query = RecentTransactionsQuery()
@@ -734,6 +915,35 @@ class DashboardRepositoryTests(unittest.TestCase):
                 ("plaid_transaction_id", "plaid-txn-1"),
             ],
         )
+
+    def test_supabase_flow_edit_uses_guarded_rpc_and_revision_receipt(self):
+        query = RecentTransactionsQuery(rows=[{"category_revision": 2}])
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.supabase_client.get_supabase_user_client",
+            return_value=client,
+        ):
+            result = compare_and_set_supabase_flow(
+                USER.access_token,
+                "00000000-0000-0000-0000-000000000020",
+                "item-1",
+                "sandbox",
+                "plaid-txn-1",
+                1,
+                "income",
+            )
+
+        self.assertEqual(result, 2)
+        self.assertEqual(client.rpc_name, "compare_and_set_transaction_flow")
+        self.assertEqual(client.rpc_payload, {
+            "p_operation_id": "00000000-0000-0000-0000-000000000020",
+            "p_item_id": "item-1",
+            "p_environment": "sandbox",
+            "p_transaction_id": "plaid-txn-1",
+            "p_expected_revision": 1,
+            "p_flow_type": "income",
+        })
 
     def test_available_months_are_distinct_and_descending(self):
         query = RecentTransactionsQuery(
@@ -1053,6 +1263,42 @@ class DashboardRepositoryTests(unittest.TestCase):
             supabase_query.selected_fields,
         )
 
+    def test_transaction_classification_reads_effective_flow_after_correction(self):
+        query = RecentTransactionsQuery(rows=[{
+            "plaid_transaction_id": "transaction-1",
+            "item_id": "item-1",
+            "merchant": "Zelle tenant",
+            "amount": Decimal("-1500.00"),
+            "transaction_date": "2026-12-10",
+            "category": "TRANSFER_IN",
+            "custom_category": "RENTAL_INCOME",
+            "custom_flow_type": "income",
+            "pending": False,
+            "accounts": {
+                "id": "account-row-1",
+                "plaid_account_id": "account-1",
+                "type": "depository",
+                "subtype": "checking",
+            },
+        }])
+        with patch(
+            "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
+            "supabase",
+        ), patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=RecentTransactionsClient(query),
+        ):
+            preview = get_transaction_classification(
+                USER,
+                "transaction-1",
+                "item-1",
+            )
+
+        self.assertEqual(preview["automatic_flow_type"], "ambiguous")
+        self.assertEqual(preview["flow_type"], "income")
+        self.assertEqual(preview["custom_flow_type"], "income")
+        self.assertTrue(preview["included_in_income"])
+
     def test_supabase_reads_paginate_beyond_postgrest_page_size(self):
         query = RecentTransactionsQuery(
             rows=[
@@ -1160,6 +1406,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "date": "2026-12-10",
                     "plaid_category": "FOOD_AND_DRINK",
                     "custom_category": "TRAVEL",
+                    "custom_flow_type": None,
                     "category": "TRAVEL",
                     "classification_preview": {
                         "flow_type": "expense",
@@ -1220,6 +1467,135 @@ class DashboardRepositoryTests(unittest.TestCase):
             "item-1",
             environment="sandbox",
         )
+
+    def test_flow_override_routes_set_reset_and_return_effective_classification(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
+        try:
+            with patch.object(
+                main, "PLAID_SYNC_REVISIONS_ENABLED", True
+            ), patch.object(
+                main, "PLAID_SYNC_TOMBSTONES_ENABLED", True
+            ), patch.object(
+                main, "DASHBOARD_DATA_SOURCE", "supabase"
+            ), patch.object(
+                main,
+                "compare_and_set_supabase_flow",
+                side_effect=[4, 5],
+            ) as flow_edit, patch.object(
+                main,
+                "get_transaction_classification",
+                side_effect=[
+                    {
+                        "automatic_flow_type": "transfer",
+                        "flow_type": "income",
+                        "effective_flow_type": "income",
+                    },
+                    {
+                        "automatic_flow_type": "transfer",
+                        "flow_type": "transfer",
+                        "effective_flow_type": "transfer",
+                    },
+                ],
+            ):
+                updated = client.patch(
+                    "/transactions/plaid-txn-1/flow",
+                    params={
+                        "item_id": "item-1",
+                        "expected_revision": 3,
+                        "operation_id": "00000000-0000-0000-0000-000000000010",
+                    },
+                    json={"flow_type": "income"},
+                )
+                reset = client.delete(
+                    "/transactions/plaid-txn-1/flow",
+                    params={
+                        "item_id": "item-1",
+                        "expected_revision": 4,
+                        "operation_id": "00000000-0000-0000-0000-000000000011",
+                    },
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
+
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json(), {
+            "transaction_id": "plaid-txn-1",
+            "custom_flow_type": "income",
+            "automatic_flow_type": "transfer",
+            "flow_type": "income",
+            "effective_flow_type": "income",
+            "is_flow_override": True,
+            "category_revision": 4,
+        })
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(reset.json(), {
+            "transaction_id": "plaid-txn-1",
+            "custom_flow_type": None,
+            "automatic_flow_type": "transfer",
+            "flow_type": "transfer",
+            "effective_flow_type": "transfer",
+            "is_flow_override": False,
+            "category_revision": 5,
+        })
+        self.assertEqual(flow_edit.call_count, 2)
+
+    def test_flow_override_route_validates_and_maps_safe_errors(self):
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
+        try:
+            with patch.object(
+                main, "PLAID_SYNC_REVISIONS_ENABLED", True
+            ), patch.object(
+                main, "PLAID_SYNC_TOMBSTONES_ENABLED", True
+            ), patch.object(
+                main, "DASHBOARD_DATA_SOURCE", "supabase"
+            ):
+                invalid = client.patch(
+                    "/transactions/plaid-txn-1/flow",
+                    params={
+                        "item_id": "item-1",
+                        "expected_revision": 0,
+                        "operation_id": "00000000-0000-0000-0000-000000000012",
+                    },
+                    json={"flow_type": "savings"},
+                )
+                with patch.object(
+                    main,
+                    "compare_and_set_supabase_flow",
+                    side_effect=main.SupabaseFlowConflictError(),
+                ):
+                    conflict = client.patch(
+                        "/transactions/plaid-txn-1/flow",
+                        params={
+                            "item_id": "item-1",
+                            "expected_revision": 0,
+                            "operation_id": "00000000-0000-0000-0000-000000000013",
+                        },
+                        json={"flow_type": "income"},
+                    )
+                with patch.object(
+                    main,
+                    "compare_and_set_supabase_flow",
+                    side_effect=main.SupabaseFlowValidationError(),
+                ):
+                    rejected = client.patch(
+                        "/transactions/plaid-txn-1/flow",
+                        params={
+                            "item_id": "item-1",
+                            "expected_revision": 0,
+                            "operation_id": "00000000-0000-0000-0000-000000000014",
+                        },
+                        json={"flow_type": "income"},
+                    )
+        finally:
+            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
+
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(rejected.status_code, 422)
+        self.assertNotIn("matched", rejected.text.lower())
+        self.assertNotIn("merchant", rejected.text.lower())
 
     def test_dashboard_and_category_routes_preserve_response_shapes(self):
         with patch.object(

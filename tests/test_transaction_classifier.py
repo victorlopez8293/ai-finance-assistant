@@ -353,6 +353,211 @@ class TransactionClassifierTests(unittest.TestCase):
         self.assertEqual(result.flow_type, "expense")
         self.assertEqual(result.display_category, "HOME_IMPROVEMENT")
 
+    def test_zelle_rental_transfer_can_be_corrected_to_income(self):
+        [result] = classify_transaction_batch([{
+            "amount": -1500,
+            "merchant": "ZELLE FROM TENANT",
+            "plaid_category": "TRANSFER_IN",
+            "custom_category": "RENTAL_INCOME",
+            "custom_flow_type": "income",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.automatic_flow_type, "ambiguous")
+        self.assertEqual(result.custom_flow_type, "income")
+        self.assertEqual(result.flow_type, "income")
+        self.assertEqual(result.display_category, "RENTAL_INCOME")
+        self.assertTrue(result.included_in_income)
+        self.assertFalse(result.needs_review)
+        self.assertEqual(result.automatic_reason_code, "INSUFFICIENT_CLASSIFICATION_EVIDENCE")
+
+    def test_child_support_remains_a_budgeting_expense(self):
+        [result] = classify_transaction_batch([{
+            "amount": 700,
+            "merchant": "ZELLE CHILD SUPPORT",
+            "plaid_category": "TRANSFER_OUT",
+            "custom_category": "FAMILY_EXPENSES_CHILD_SUPPORT",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.automatic_flow_type, "expense")
+        self.assertEqual(result.flow_type, "expense")
+        self.assertEqual(result.display_category, "FAMILY_EXPENSES_CHILD_SUPPORT")
+        self.assertTrue(result.included_in_spending)
+
+    def test_user_can_confirm_child_support_as_expense(self):
+        [result] = classify_transaction_batch([{
+            "amount": 700,
+            "merchant": "ZELLE PAYMENT",
+            "plaid_category": "TRANSFER_OUT",
+            "custom_category": "FAMILY_EXPENSES_CHILD_SUPPORT",
+            "custom_flow_type": "expense",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.automatic_flow_type, "ambiguous")
+        self.assertEqual(result.flow_type, "expense")
+        self.assertTrue(result.included_in_spending)
+
+    def test_matched_credit_card_payment_rejects_totals_correction(self):
+        rows = [
+            {
+                "id": "card-payment",
+                "item_id": "card",
+                "account_id": "card-account",
+                "amount": -300,
+                "date": "2026-12-12",
+                "merchant": None,
+                "plaid_category": "LOAN_PAYMENTS",
+                "custom_flow_type": "expense",
+                "account_type": "credit",
+                "account_subtype": "credit card",
+                "pending": False,
+            },
+            {
+                "id": "bank-payment",
+                "item_id": "bank",
+                "account_id": "checking-account",
+                "amount": 300,
+                "date": "2026-12-12",
+                "merchant": "CREDIT CARD PAYMENT",
+                "plaid_category": "LOAN_PAYMENTS",
+                "custom_flow_type": "expense",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+        ]
+
+        results = classify_transaction_batch(rows)
+
+        for result in results:
+            self.assertEqual(result.automatic_flow_type, "payment")
+            self.assertEqual(result.flow_type, "payment")
+            self.assertEqual(
+                result.reason_code,
+                "CUSTOM_FLOW_BLOCKED_BY_MATCHED_TRANSACTION",
+            )
+            self.assertTrue(result.needs_review)
+            self.assertFalse(result.included_in_spending)
+            self.assertFalse(result.included_in_income)
+            self.assertFalse(result.included_in_refunds)
+
+    def test_matched_internal_transfer_rejects_totals_correction(self):
+        rows = [
+            {
+                "id": "transfer-out",
+                "item_id": "checking",
+                "account_id": "checking-account",
+                "amount": 500,
+                "date": "2026-12-12",
+                "plaid_category": "TRANSFER_OUT",
+                "custom_flow_type": "expense",
+                "account_type": "depository",
+                "account_subtype": "checking",
+                "pending": False,
+            },
+            {
+                "id": "transfer-in",
+                "item_id": "savings",
+                "account_id": "savings-account",
+                "amount": -500,
+                "date": "2026-12-12",
+                "plaid_category": "TRANSFER_IN",
+                "custom_flow_type": "income",
+                "account_type": "depository",
+                "account_subtype": "savings",
+                "pending": False,
+            },
+        ]
+
+        results = classify_transaction_batch(rows)
+
+        for result in results:
+            self.assertEqual(result.automatic_flow_type, "transfer")
+            self.assertEqual(result.flow_type, "transfer")
+            self.assertEqual(
+                result.reason_code,
+                "CUSTOM_FLOW_BLOCKED_BY_MATCHED_TRANSACTION",
+            )
+            self.assertFalse(result.included_in_spending)
+            self.assertFalse(result.included_in_income)
+
+    def test_atm_withdrawal_without_flow_confirmation_needs_review(self):
+        [result] = classify_transaction_batch([{
+            "amount": 80,
+            "merchant": "ATM WITHDRAWAL",
+            "plaid_category": "TRANSFER_OUT",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }])
+
+        self.assertEqual(result.flow_type, "ambiguous")
+        self.assertEqual(result.candidate_flow_type, "transfer")
+        self.assertTrue(result.needs_review)
+        self.assertFalse(result.included_in_spending)
+
+    def test_pending_flow_correction_remains_excluded(self):
+        [result] = classify_transaction_batch([{
+            "amount": -1500,
+            "merchant": "ZELLE FROM TENANT",
+            "plaid_category": "TRANSFER_IN",
+            "custom_flow_type": "income",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": True,
+        }])
+
+        self.assertEqual(result.custom_flow_type, "income")
+        self.assertEqual(result.automatic_flow_type, "ambiguous")
+        self.assertEqual(result.flow_type, "ambiguous")
+        self.assertTrue(result.needs_review)
+        self.assertFalse(result.included_in_income)
+
+    def test_resetting_flow_correction_restores_automatic_result(self):
+        transaction = {
+            "amount": -1500,
+            "merchant": "EMPLOYER PAYROLL",
+            "plaid_category": "INCOME",
+            "custom_flow_type": "transfer",
+            "account_type": "depository",
+            "account_subtype": "checking",
+            "pending": False,
+        }
+        [overridden] = classify_transaction_batch([transaction])
+        [automatic] = classify_transaction_batch([
+            {**transaction, "custom_flow_type": None}
+        ])
+
+        self.assertEqual(overridden.flow_type, "transfer")
+        self.assertFalse(overridden.included_in_income)
+        self.assertEqual(automatic.automatic_flow_type, "income")
+        self.assertEqual(automatic.flow_type, "income")
+        self.assertTrue(automatic.included_in_income)
+
+    def test_invalid_direction_correction_fails_closed_to_review(self):
+        result = self.classify(
+            amount=2500,
+            plaid_category="INCOME",
+            custom_flow_type="income",
+        )
+
+        self.assertEqual(result.flow_type, "ambiguous")
+        self.assertEqual(result.reason_code, "CUSTOM_FLOW_DIRECTION_CONFLICT")
+        self.assertFalse(result.included_in_income)
+        self.assertTrue(result.needs_review)
+
+    def test_invalid_custom_flow_type_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported custom transaction flow type"):
+            self.classify(custom_flow_type="savings")
+
     def test_genuine_merchant_refund_requires_linked_original(self):
         result = self.classify(
             account_type="credit",

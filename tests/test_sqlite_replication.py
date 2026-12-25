@@ -85,7 +85,8 @@ class SQLiteReplicationTests(unittest.TestCase):
         with closing(self.db.get_connection()) as conn:
             results = conn.execute("""
                 SELECT t.item_id, t.id, t.merchant, t.amount, t.transaction_date,
-                       t.category, t.custom_category, t.excluded_from_dashboard,
+                       t.category, t.custom_category, t.custom_flow_type,
+                       t.excluded_from_dashboard,
                        s.plaid_account_id, s.pending, s.plaid_removed
                 FROM transactions t LEFT JOIN sync_transaction_state s
                   ON s.environment = t.environment AND s.item_id = t.item_id
@@ -100,10 +101,11 @@ class SQLiteReplicationTests(unittest.TestCase):
                 "account_environment": environment,
                 "merchant": merchant, "amount": amount, "date": date,
                 "category": category, "custom_category": override,
+                "custom_flow_type": flow_override,
                 "excluded_from_dashboard": bool(excluded), "pending": bool(pending),
                 "plaid_removed": bool(removed),
-            } for item, ident, merchant, amount, date, category, override, excluded,
-                   account, pending, removed in results],
+            } for item, ident, merchant, amount, date, category, override,
+                   flow_override, excluded, account, pending, removed in results],
         }
 
     def test_account_metadata_and_transaction_currency_reconcile_atomically(self):
@@ -119,6 +121,7 @@ class SQLiteReplicationTests(unittest.TestCase):
             "date": "2026-12-01",
             "category": "FOOD_AND_DRINK",
             "custom_category": None,
+            "custom_flow_type": None,
             "excluded_from_dashboard": False,
             "pending": False,
             "plaid_removed": False,
@@ -144,7 +147,7 @@ class SQLiteReplicationTests(unittest.TestCase):
 
         context = self.db.get_monthly_transaction_context("2026-12")
         self.assertEqual(context[0][6:], (
-            "USD", 0, "synthetic-account", "account-row-1",
+            None, "USD", 0, "synthetic-account", "account-row-1",
             "credit", "credit card", "USD",
         ))
         self.db.update_transaction_category(
@@ -168,7 +171,7 @@ class SQLiteReplicationTests(unittest.TestCase):
                 "SELECT account_type FROM replica_accounts"
             ).fetchone()[0]
         self.assertEqual(account_type, "credit")
-        self.assertEqual(before[0][10], "credit")
+        self.assertEqual(before[0][11], "credit")
 
     def sync(self, value, batch_id=None, item=ITEM_ID, environment="sandbox"):
         batch_id = batch_id or str(uuid4())
@@ -269,6 +272,7 @@ class SQLiteReplicationTests(unittest.TestCase):
                 "account_id": "synthetic-account", "account_environment": "sandbox",
                 "merchant": "Shop", "amount": 9, "date": "2026-12-01",
                 "category": "FOOD_AND_DRINK", "custom_category": "TRAVEL",
+                "custom_flow_type": None,
                 "excluded_from_dashboard": False, "pending": False, "plaid_removed": False,
             }
             self.snapshot.return_value = {
@@ -398,6 +402,34 @@ class SQLiteReplicationTests(unittest.TestCase):
         self.assertFalse(self.db.reset_transaction_category("pending", ITEM_ID))
         self.assertEqual([row[0] for row in self.db.get_recent_transactions()], ["posted"])
         self.assertEqual(self.db.get_available_months(), ["2026-12"])
+
+    def test_flow_override_survives_modified_sync_and_pending_to_posted(self):
+        self.sync(batch(added=[
+            transaction("modified"),
+            transaction("pending", pending=True),
+        ], cursor="one"))
+        with closing(self.db.get_connection()) as conn, conn:
+            conn.execute(
+                "UPDATE transactions SET custom_flow_type = 'expense' "
+                "WHERE id IN ('modified', 'pending')"
+            )
+
+        self.sync(batch(
+            added=[transaction("posted", pending_transaction_id="pending")],
+            modified=[transaction("modified", amount=25)],
+            removed=["pending"],
+            cursor="two",
+        ))
+
+        with closing(self.db.get_connection()) as conn:
+            rows = conn.execute(
+                "SELECT id, custom_flow_type FROM transactions "
+                "WHERE id IN ('modified', 'posted') ORDER BY id"
+            ).fetchall()
+        self.assertEqual(rows, [
+            ("modified", "expense"),
+            ("posted", "expense"),
+        ])
 
     def test_existing_posted_reset_is_not_overwritten(self):
         self.sync(batch(added=[transaction("pending", pending=True), transaction("posted")]))

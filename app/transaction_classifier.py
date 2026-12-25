@@ -24,6 +24,7 @@ ACCOUNT_EFFECTS = {
 }
 EVIDENCE_TYPES = {"income", "expense", "refund", "payment", "transfer"}
 EVIDENCE_SOURCES = {"plaid_metadata", "transaction_link", "matched_ledger"}
+CUSTOM_FLOW_TYPES = {"income", "expense", "refund", "payment", "transfer"}
 
 _ASSET_ACCOUNT_TYPES = {"depository", "investment"}
 _LIABILITY_ACCOUNT_TYPES = {"credit", "loan"}
@@ -105,6 +106,8 @@ class ClassificationEvidence:
 @dataclass(frozen=True)
 class TransactionClassification:
     flow_type: str
+    automatic_flow_type: str
+    custom_flow_type: str | None
     balance_sheet_side: str
     balance_sheet_effect: str
     display_category: str
@@ -115,6 +118,7 @@ class TransactionClassification:
     needs_review: bool
     confidence: str
     reason_code: str
+    automatic_reason_code: str
 
     @property
     def effective_category(self):
@@ -123,6 +127,13 @@ class TransactionClassification:
     def __post_init__(self):
         if self.flow_type not in FLOW_TYPES:
             raise ValueError("Unsupported transaction flow type.")
+        if self.automatic_flow_type not in FLOW_TYPES:
+            raise ValueError("Unsupported automatic transaction flow type.")
+        if (
+            self.custom_flow_type is not None
+            and self.custom_flow_type not in CUSTOM_FLOW_TYPES
+        ):
+            raise ValueError("Unsupported custom transaction flow type.")
         if self.balance_sheet_side not in ACCOUNT_SIDES:
             raise ValueError("Unsupported account balance-sheet side.")
         if self.balance_sheet_effect not in ACCOUNT_EFFECTS:
@@ -222,25 +233,57 @@ def _evidence_supports_direction(
     return False
 
 
+def _flow_override_supported(
+    flow_type,
+    amount,
+    account_side,
+    account_type,
+):
+    if amount == 0 or account_side == "ambiguous":
+        return False
+    if flow_type == "income":
+        return amount < 0 and account_type == "depository"
+    if flow_type == "expense":
+        return amount > 0 and account_side in {"asset", "liability"}
+    if flow_type == "refund":
+        return amount < 0 and account_side in {"asset", "liability"}
+    if flow_type == "payment":
+        return (
+            account_side == "asset"
+            and amount > 0
+            or account_side == "liability"
+            and amount < 0
+        )
+    return flow_type == "transfer"
+
+
 def classify_transaction(
     *,
     amount,
     plaid_category,
     custom_category=None,
+    custom_flow_type=None,
     account_type=None,
     account_subtype=None,
     pending=False,
     evidence=None,
+    matched_payment=False,
+    matched_transfer=False,
 ):
     amount = _decimal_amount(amount)
     plaid_category = _normalized_text(plaid_category)
     custom_category = _normalized_text(custom_category)
+    custom_flow_type = _normalized_text(custom_flow_type)
     _normalized_text(account_subtype)
     account_side, normalized_account_type = _account_side(account_type)
     if not isinstance(pending, bool):
         raise ValueError("The pending flag must be a boolean.")
     if evidence is not None and not isinstance(evidence, ClassificationEvidence):
         raise ValueError("Evidence must be a ClassificationEvidence instance.")
+    if not isinstance(matched_payment, bool) or not isinstance(matched_transfer, bool):
+        raise ValueError("Matched classification flags must be booleans.")
+    if custom_flow_type is not None and custom_flow_type not in CUSTOM_FLOW_TYPES:
+        raise ValueError("Unsupported custom transaction flow type.")
 
     display_category = custom_category or plaid_category or "Unknown"
     candidate = _candidate_for_category(plaid_category)
@@ -259,18 +302,60 @@ def classify_transaction(
     ):
         if pending and confidence == "high":
             confidence = "medium"
+        effective_flow_type = flow_type
+        effective_needs_review = needs_review
+        effective_confidence = confidence
+        effective_reason_code = reason_code
+        effective_candidate = candidate_flow_type
+        effective_included_in_spending = included_in_spending
+        effective_included_in_income = included_in_income
+        effective_included_in_refunds = included_in_refunds
+        if custom_flow_type is not None and not pending and amount != 0:
+            protected_pair = matched_payment or matched_transfer
+            changes_totals = custom_flow_type in {"income", "expense", "refund"}
+            if protected_pair and changes_totals:
+                effective_flow_type = flow_type
+                effective_needs_review = True
+                effective_reason_code = "CUSTOM_FLOW_BLOCKED_BY_MATCHED_TRANSACTION"
+                effective_candidate = custom_flow_type
+            elif not _flow_override_supported(
+                custom_flow_type,
+                amount,
+                account_side,
+                normalized_account_type,
+            ):
+                effective_flow_type = "ambiguous"
+                effective_needs_review = True
+                effective_confidence = "low"
+                effective_reason_code = "CUSTOM_FLOW_DIRECTION_CONFLICT"
+                effective_included_in_spending = False
+                effective_included_in_income = False
+                effective_included_in_refunds = False
+                effective_candidate = custom_flow_type
+            else:
+                effective_flow_type = custom_flow_type
+                effective_needs_review = False
+                effective_confidence = "high"
+                effective_reason_code = "USER_CONFIRMED_FLOW_TYPE"
+                effective_included_in_spending = custom_flow_type == "expense"
+                effective_included_in_income = custom_flow_type == "income"
+                effective_included_in_refunds = custom_flow_type == "refund"
+                effective_candidate = None
         return TransactionClassification(
-            flow_type=flow_type,
+            flow_type=effective_flow_type,
+            automatic_flow_type=flow_type,
+            custom_flow_type=custom_flow_type,
             balance_sheet_side=account_side,
             balance_sheet_effect=balance_sheet_effect,
             display_category=display_category,
-            candidate_flow_type=candidate_flow_type,
-            included_in_spending=included_in_spending,
-            included_in_income=included_in_income,
-            included_in_refunds=included_in_refunds,
-            needs_review=needs_review,
-            confidence=confidence,
-            reason_code=reason_code,
+            candidate_flow_type=effective_candidate,
+            included_in_spending=effective_included_in_spending,
+            included_in_income=effective_included_in_income,
+            included_in_refunds=effective_included_in_refunds,
+            needs_review=effective_needs_review,
+            confidence=effective_confidence,
+            reason_code=effective_reason_code,
+            automatic_reason_code=reason_code,
         )
 
     if amount == 0:
@@ -587,10 +672,13 @@ def classify_transaction_batch(transactions):
                 amount=amount,
                 plaid_category=category,
                 custom_category=transaction.get("custom_category"),
+                custom_flow_type=transaction.get("custom_flow_type"),
                 account_type=transaction.get("account_type"),
                 account_subtype=transaction.get("account_subtype"),
                 pending=bool(transaction.get("pending", False)),
                 evidence=evidence,
+                matched_payment=counterpart_index is not None,
+                matched_transfer=index in transfer_pairs,
             )
         )
     return results

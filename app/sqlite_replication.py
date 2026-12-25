@@ -114,12 +114,23 @@ def initialize_sqlite_replication():
                     transaction_date TEXT NOT NULL,
                     category TEXT NOT NULL,
                     custom_category TEXT,
+                    custom_flow_type TEXT,
                     excluded_from_dashboard INTEGER NOT NULL,
                     pending INTEGER NOT NULL,
                     plaid_removed INTEGER NOT NULL,
                     PRIMARY KEY (environment, item_id, transaction_id)
                 )
             """)
+            baseline_columns = {
+                row[1] for row in conn.execute(
+                    "PRAGMA table_info(sync_transaction_baselines)"
+                )
+            }
+            if "custom_flow_type" not in baseline_columns:
+                conn.execute(
+                    "ALTER TABLE sync_transaction_baselines "
+                    "ADD COLUMN custom_flow_type TEXT"
+                )
             for table in ("transactions", "sync_transaction_state"):
                 for operation in ("INSERT", "UPDATE", "DELETE"):
                     reference = "OLD" if operation == "DELETE" else "NEW"
@@ -272,7 +283,7 @@ def reconcile_sqlite(user, environment):
     for row in snapshot["transactions"]:
         if not isinstance(row, dict):
             raise ReplicationError("Invalid SQLite replica snapshot row.")
-        if not {"merchant", "custom_category"}.issubset(row):
+        if not {"merchant", "custom_category", "custom_flow_type"}.issubset(row):
             raise ReplicationError("Invalid SQLite replica snapshot row.")
         required_strings = ("item_id", "transaction_id", "account_id", "date", "category")
         if (
@@ -285,6 +296,8 @@ def reconcile_sqlite(user, environment):
             or not (row.get("merchant") is None or isinstance(row["merchant"], str))
             or not (row.get("custom_category") is None
                     or isinstance(row["custom_category"], str))
+            or not (row.get("custom_flow_type") is None
+                    or isinstance(row["custom_flow_type"], str))
             or not (
                 row.get("account_relationship_id") is None
                 or (
@@ -369,26 +382,28 @@ def reconcile_sqlite(user, environment):
             raise ReplicationError("A newer SQLite reconciliation superseded this snapshot.")
         local_rows = conn.execute("""
             SELECT item_id, id, merchant, amount, transaction_date, category,
-                   custom_category, excluded_from_dashboard
+                   custom_category, custom_flow_type, excluded_from_dashboard
             FROM transactions WHERE environment = ?
         """, (environment,)).fetchall()
         for (item_id, transaction_id, merchant, amount, transaction_date, category,
-             custom_category, excluded) in local_rows:
+             custom_category, custom_flow_type, excluded) in local_rows:
             row = rows.get((item_id, transaction_id))
             if not row:
                 raise ReplicationError("A local transaction is absent from the remote snapshot.")
             local_values = (
-                merchant, amount, transaction_date, category, custom_category, bool(excluded)
+                merchant, amount, transaction_date, category, custom_category,
+                custom_flow_type, bool(excluded)
             )
             remote_values = (
                 row["merchant"], row["amount"], row["date"], row["category"],
-                row["custom_category"], row["excluded_from_dashboard"],
+                row["custom_category"], row["custom_flow_type"],
+                row["excluded_from_dashboard"],
             )
             baseline = None
             if database.PLAID_SYNC_REVISIONS_ENABLED:
                 baseline = conn.execute("""
                     SELECT merchant, amount, transaction_date, category, custom_category,
-                           excluded_from_dashboard, pending, plaid_removed
+                           custom_flow_type, excluded_from_dashboard, pending, plaid_removed
                     FROM sync_transaction_baselines
                     WHERE environment = ? AND item_id = ? AND transaction_id = ?
                 """, (environment, item_id, transaction_id)).fetchone()
@@ -407,7 +422,7 @@ def reconcile_sqlite(user, environment):
                 for index, key in ((1, "pending"), (2, "plaid_removed")):
                     local = state[index]
                     if local is not None and bool(local) != row[key] and (
-                        not baseline or bool(local) != bool(baseline[index + 5])
+                        not baseline or bool(local) != bool(baseline[index + 6])
                     ):
                         raise ReplicationError("A local transaction state conflicts with the remote snapshot.")
 
@@ -449,8 +464,9 @@ def reconcile_sqlite(user, environment):
             conn.execute("""
                 INSERT INTO transactions
                     (environment, item_id, id, merchant, amount, transaction_date,
-                     currency_code, category, custom_category, excluded_from_dashboard)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     currency_code, category, custom_category, custom_flow_type,
+                     excluded_from_dashboard)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (environment, item_id, id) DO UPDATE SET
                     merchant = excluded.merchant, amount = excluded.amount,
                     transaction_date = excluded.transaction_date,
@@ -459,7 +475,7 @@ def reconcile_sqlite(user, environment):
             """, (
                 environment, item_id, transaction_id, row["merchant"], row["amount"],
                 row["date"], row.get("transaction_currency_code"),
-                row["category"], row["custom_category"],
+                row["category"], row["custom_category"], row["custom_flow_type"],
                 int(row["excluded_from_dashboard"]),
             ))
             conn.execute("""
@@ -473,27 +489,32 @@ def reconcile_sqlite(user, environment):
                   int(row["pending"]), int(row["plaid_removed"])))
             if database.PLAID_SYNC_REVISIONS_ENABLED:
                 conn.execute("""
-                    UPDATE transactions SET custom_category = ?, excluded_from_dashboard = ?
+                    UPDATE transactions
+                    SET custom_category = ?, custom_flow_type = ?,
+                        excluded_from_dashboard = ?
                     WHERE environment = ? AND item_id = ? AND id = ?
-                """, (row["custom_category"], int(row["excluded_from_dashboard"]),
+                """, (row["custom_category"], row["custom_flow_type"],
+                      int(row["excluded_from_dashboard"]),
                       environment, item_id, transaction_id))
                 conn.execute("""
                     INSERT INTO sync_transaction_baselines
                         (environment, item_id, transaction_id, merchant, amount,
-                         transaction_date, category, custom_category, excluded_from_dashboard,
-                         pending, plaid_removed)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         transaction_date, category, custom_category, custom_flow_type,
+                         excluded_from_dashboard, pending, plaid_removed)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (environment, item_id, transaction_id) DO UPDATE SET
                         merchant = excluded.merchant,
                         amount = excluded.amount,
                         transaction_date = excluded.transaction_date,
                         category = excluded.category,
                         custom_category = excluded.custom_category,
+                        custom_flow_type = excluded.custom_flow_type,
                         excluded_from_dashboard = excluded.excluded_from_dashboard,
                         pending = excluded.pending,
                         plaid_removed = excluded.plaid_removed
                 """, (environment, item_id, transaction_id, row["merchant"], row["amount"],
                       row["date"], row["category"], row["custom_category"],
+                      row["custom_flow_type"],
                       int(row["excluded_from_dashboard"]), int(row["pending"]),
                       int(row["plaid_removed"])))
         if database.PLAID_SYNC_REVISIONS_ENABLED:
@@ -597,7 +618,9 @@ def _apply_committed(batch_id, user_id):
             ):
                 continue
             source = conn.execute("""
-                SELECT transaction_row.custom_category, sync_state.plaid_account_id,
+                SELECT transaction_row.custom_category,
+                       transaction_row.custom_flow_type,
+                       sync_state.plaid_account_id,
                        sync_state.pending, sync_state.plaid_removed
                 FROM transactions AS transaction_row
                 LEFT JOIN sync_transaction_state AS sync_state
@@ -607,14 +630,25 @@ def _apply_committed(batch_id, user_id):
                 WHERE transaction_row.environment = ? AND transaction_row.item_id = ?
                   AND transaction_row.id = ?
             """, (environment, item_id, pending_id)).fetchone()
-            if source and source[0] is not None:
-                if source[1] != entry["account_id"] or source[2] != 1 or source[3] != 0:
-                    raise ReplicationError("A pending category override requires manual reconciliation.")
-                conn.execute(
-                    "UPDATE transactions SET custom_category = ? "
-                    "WHERE environment = ? AND item_id = ? AND id = ? AND custom_category IS NULL",
-                    (source[0], environment, item_id, entry["transaction_id"]),
-                )
+            if source and (source[0] is not None or source[1] is not None):
+                if source[2] != entry["account_id"] or source[3] != 1 or source[4] != 0:
+                    raise ReplicationError(
+                        "A pending transaction override requires manual reconciliation."
+                    )
+                if source[0] is not None:
+                    conn.execute(
+                        "UPDATE transactions SET custom_category = ? "
+                        "WHERE environment = ? AND item_id = ? AND id = ? "
+                        "AND custom_category IS NULL",
+                        (source[0], environment, item_id, entry["transaction_id"]),
+                    )
+                if source[1] is not None:
+                    conn.execute(
+                        "UPDATE transactions SET custom_flow_type = ? "
+                        "WHERE environment = ? AND item_id = ? AND id = ? "
+                        "AND custom_flow_type IS NULL",
+                        (source[1], environment, item_id, entry["transaction_id"]),
+                    )
         for transaction_id in removed:
             conn.execute("""
                 INSERT INTO sync_transaction_state

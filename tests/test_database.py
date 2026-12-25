@@ -8,7 +8,9 @@ from unittest.mock import patch
 from app.database import (
     create_tables,
     get_available_months,
+    get_dashboard_transaction_context,
     get_dashboard_transactions,
+    get_transaction_classification_context,
     get_monthly_transaction_context,
     get_monthly_transactions,
     get_recent_transactions,
@@ -141,6 +143,7 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     "2026-12-01",
                     "FOOD",
                     None,
+                    None,
                 )
             ],
         )
@@ -240,6 +243,7 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     "2026-12-02",
                     "SHOPPING",
                     None,
+                    None,
                 ),
                 (
                     "shared-id",
@@ -248,6 +252,7 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     12.5,
                     "2026-12-01",
                     "FOOD",
+                    None,
                     None,
                 ),
             ],
@@ -428,6 +433,7 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     None,
                     None,
                     None,
+                    None,
                 ),
                 (
                     "older",
@@ -437,6 +443,7 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     "2026-12-01",
                     "GENERAL_MERCHANDISE",
                     "TRAVEL",
+                    None,
                     None,
                     None,
                     None,
@@ -514,9 +521,35 @@ class DatabaseEnvironmentTests(unittest.TestCase):
                     None,
                     None,
                     None,
+                    None,
                 )
             ],
         )
+
+    def test_classification_context_includes_custom_flow_type(self):
+        create_tables()
+        save_transaction(
+            "target",
+            "Rental",
+            -1500,
+            "2026-12-10",
+            "TRANSFER_IN",
+            item_id="item-1",
+        )
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "UPDATE transactions SET custom_flow_type = 'income' "
+                "WHERE id = 'target'"
+            )
+
+        dashboard = get_dashboard_transaction_context("2026-12")
+        classification = get_transaction_classification_context(
+            "target",
+            "item-1",
+        )
+
+        self.assertEqual(dashboard[0][6], "income")
+        self.assertEqual(classification[0][6], "income")
 
 
 if __name__ == "__main__":

@@ -1354,6 +1354,22 @@
         let transactionCategories = [];
         let accountDialogTarget = null;
 
+        function operationId() {
+            if (typeof crypto.randomUUID === 'function') {
+                return crypto.randomUUID();
+            }
+            const bytes = crypto.getRandomValues(new Uint8Array(16));
+            bytes[6] = (bytes[6] & 15) | 64;
+            bytes[8] = (bytes[8] & 63) | 128;
+            const hex = Array.from(bytes, value => (
+                value.toString(16).padStart(2, '0')
+            )).join('');
+            return (
+                `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-`
+                + `${hex.slice(16, 20)}-${hex.slice(20)}`
+            );
+        }
+
         const loginPanel = document.getElementById('login-panel');
         const dashboardPanel = document.getElementById('dashboard-panel');
         const dashboardView = document.getElementById('dashboard-view');
@@ -2498,7 +2514,7 @@
                             });
                             if (Number.isInteger(item.category_revision)) {
                                 itemQuery.set('expected_revision', item.category_revision);
-                                itemQuery.set('operation_id', crypto.randomUUID());
+                                itemQuery.set('operation_id', operationId());
                             }
                             const reset = selectedCategory === '__reset_to_plaid__';
                             await fetchJson(
@@ -2659,7 +2675,7 @@
                                 item_id: item.item_id
                             });
                             query.set('expected_revision', item.category_revision);
-                            query.set('operation_id', crypto.randomUUID());
+                            query.set('operation_id', operationId());
                             await fetchJson(
                                 `/transactions/${encodeURIComponent(item.id)}/flow?${query}`,
                                 reset

@@ -478,7 +478,7 @@ class AccountIdentityBrowserTests(unittest.TestCase):
         self.flow_edit_error = (
             "The transaction classification changed; refresh and retry."
         )
-        salary_row.locator(".transaction-flow-select").select_option("expense")
+        salary_row.locator(".transaction-flow-select").select_option("income")
         salary_row.get_by_role("button", name="Save correction").click()
         self.page.get_by_text(
             "The transaction classification changed; refresh and retry."

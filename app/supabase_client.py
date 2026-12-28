@@ -241,7 +241,10 @@ def normalize_transaction_batch(batch):
                 payload[field] = transaction[field]
         category = transaction.get("personal_finance_category")
         if category is not None:
-            payload["personal_finance_category"] = {"primary": category.get("primary")}
+            payload["personal_finance_category"] = {
+                "primary": category.get("primary"),
+                "detailed": category.get("detailed"),
+            }
         return payload
 
     return {
@@ -348,6 +351,7 @@ def get_supabase_recent_transactions(user_id, access_token):
             .select(
                 "plaid_transaction_id,item_id,merchant,amount,"
                 "transaction_date,category,custom_category,"
+                "plaid_primary_category,plaid_detailed_category,"
                 + ("category_revision," if PLAID_SYNC_REVISIONS_ENABLED else "")
                 + "plaid_items!transactions_item_owner_fk!inner(environment)"
             )
@@ -372,6 +376,8 @@ def get_supabase_recent_transactions(user_id, access_token):
             transaction.get("transaction_date"),
             transaction.get("category"),
             transaction.get("custom_category"),
+            transaction.get("plaid_primary_category"),
+            transaction.get("plaid_detailed_category"),
         ) + ((transaction.get("category_revision"),) if PLAID_SYNC_REVISIONS_ENABLED else ())
         for transaction in response.data
     ]
@@ -505,6 +511,85 @@ def reset_supabase_transaction_category(
     except (HttpxError, TimeoutError) as error:
         raise SupabaseWriteError(
             "Supabase transaction category reset failed."
+        ) from error
+    return bool(response.data)
+
+
+def update_supabase_transaction_type(
+    user_id,
+    access_token,
+    transaction_id,
+    item_id,
+    transaction_type,
+):
+    """
+    Update custom transaction type for a transaction.
+    Mirrors the pattern used for category overrides.
+    """
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise SupabaseWriteError("Type edits require the revision-checked writer.")
+    client = get_supabase_user_client(access_token)
+    try:
+        if PLAID_SYNC_TOMBSTONES_ENABLED and not _dashboard_item_visible(
+            client, user_id, item_id
+        ):
+            return False
+        query = (
+            client.table("transactions")
+            .update({"custom_type": transaction_type})
+            .eq("user_id", user_id)
+            .eq("item_id", item_id)
+            .eq("plaid_transaction_id", transaction_id)
+        )
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            query = query.eq("plaid_removed", False)
+        response = query.select("id").execute()
+    except APIError as error:
+        raise SupabaseWriteError(
+            "Supabase transaction type update failed."
+        ) from error
+    except (HttpxError, TimeoutError) as error:
+        raise SupabaseWriteError(
+            "Supabase transaction type update failed."
+        ) from error
+    return bool(response.data)
+
+
+def reset_supabase_transaction_type(
+    user_id,
+    access_token,
+    transaction_id,
+    item_id,
+):
+    """
+    Reset transaction type to auto-detected (NULL custom_type).
+    Mirrors the pattern used for category overrides.
+    """
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise SupabaseWriteError("Type edits require the revision-checked writer.")
+    client = get_supabase_user_client(access_token)
+    try:
+        if PLAID_SYNC_TOMBSTONES_ENABLED and not _dashboard_item_visible(
+            client, user_id, item_id
+        ):
+            return False
+        query = (
+            client.table("transactions")
+            .update({"custom_type": None})
+            .eq("user_id", user_id)
+            .eq("item_id", item_id)
+            .eq("plaid_transaction_id", transaction_id)
+        )
+        if PLAID_SYNC_TOMBSTONES_ENABLED:
+            query = query.eq("plaid_removed", False)
+        response = query.select("id").execute()
+    except APIError as error:
+        raise SupabaseWriteError(
+            "Supabase transaction type reset failed."
+        ) from error
+    except (HttpxError, TimeoutError) as error:
+        raise SupabaseWriteError(
+            "Supabase transaction type reset failed."
         ) from error
     return bool(response.data)
 

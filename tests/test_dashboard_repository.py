@@ -156,6 +156,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "transaction_date": "2026-12-10",
                     "category": "FOOD_AND_DRINK",
                     "custom_category": "TRAVEL",
+                    "plaid_primary_category": "FOOD_AND_DRINK",
+                    "plaid_detailed_category": "FOOD_AND_DRINK_FAST_FOOD",
                 }
             ]
         )
@@ -178,6 +180,7 @@ class DashboardRepositoryTests(unittest.TestCase):
             query.selected_fields,
             "plaid_transaction_id,item_id,merchant,amount,"
             "transaction_date,category,custom_category,"
+            "plaid_primary_category,plaid_detailed_category,"
             "plaid_items!transactions_item_owner_fk!inner(environment)",
         )
         self.assertEqual(
@@ -201,6 +204,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "2026-12-10",
                     "FOOD_AND_DRINK",
                     "TRAVEL",
+                    "FOOD_AND_DRINK",
+                    "FOOD_AND_DRINK_FAST_FOOD",
                 )
             ],
         )
@@ -270,6 +275,8 @@ class DashboardRepositoryTests(unittest.TestCase):
     def test_repository_uses_sqlite_only_when_rollback_is_selected(self):
         sqlite_rows = [("SQLite merchant", 5.5, "2026-12-09")]
         with patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV", "sandbox"
+        ), patch(
             "app.dashboard_repository.DASHBOARD_DATA_SOURCE",
             "sqlite",
         ), patch(
@@ -369,6 +376,8 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV", "sandbox"
+        ), patch(
             "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
         ):
@@ -494,9 +503,9 @@ class DashboardRepositoryTests(unittest.TestCase):
     def test_sqlite_dashboard_uses_same_signed_cash_flow_rules(self):
         rows = [
             (-250.0, "INCOME", None),
-            (20.0, "FOOD_AND_DRINK", None),
+            (20.0, "FOOD_AND_DRINK", None, None),
             (-5.0, "FOOD_AND_DRINK", None),
-            (100.0, "TRANSFER_OUT", None),
+            (100.0, "TRANSFER_OUT", None, None),
             (-100.0, "TRANSFER_IN", None),
         ]
         with patch(
@@ -587,6 +596,8 @@ class DashboardRepositoryTests(unittest.TestCase):
         client = RecentTransactionsClient(query)
 
         with patch(
+            "app.dashboard_repository.DASHBOARD_PLAID_ENV", "sandbox"
+        ), patch(
             "app.dashboard_repository.get_supabase_user_client",
             return_value=client,
         ):
@@ -765,6 +776,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "transaction_date": "2026-12-10",
                 "category": "FOOD_AND_DRINK",
                 "custom_category": "TRAVEL",
+                "plaid_primary_category": "FOOD_AND_DRINK",
+                "plaid_detailed_category": "FOOD_AND_DRINK_FAST_FOOD",
                 "pending": False,
                 "accounts": {
                     "plaid_account_id": "account-1",
@@ -802,6 +815,9 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "plaid_category": "FOOD_AND_DRINK",
                 "custom_category": "TRAVEL",
                 "category": "TRAVEL",
+                "plaid_primary_category": "FOOD_AND_DRINK",
+                "plaid_detailed_category": "FOOD_AND_DRINK_FAST_FOOD",
+                "custom_type": None,
                 "account_id": "account-1",
                 "account_name": "Everyday Checking",
                 "account_mask": "1234",
@@ -848,8 +864,13 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "2026-12-10",
                 "FOOD_AND_DRINK",
                 "TRAVEL",
+                "FOOD_AND_DRINK",
+                "FOOD_AND_DRINK_FAST_FOOD",
+                None,
                 "account-1",
                 0,
+                None,
+                None,
             )
         ]
         with patch(
@@ -951,6 +972,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "transaction_date": "2026-12-10",
                 "category": "FOOD_AND_DRINK",
                 "custom_category": "TRAVEL",
+                "plaid_primary_category": "FOOD_AND_DRINK",
+                "plaid_detailed_category": "FOOD_AND_DRINK_FAST_FOOD",
                 "currency_code": "USD",
                 "pending": False,
                 "accounts": {
@@ -969,6 +992,8 @@ class DashboardRepositoryTests(unittest.TestCase):
             "2026-12-10",
             "FOOD_AND_DRINK",
             "TRAVEL",
+            "FOOD_AND_DRINK",
+            "FOOD_AND_DRINK_FAST_FOOD",
             "USD",
             0,
             "account-1",
@@ -1086,6 +1111,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "2026-12-10",
                 "FOOD_AND_DRINK",
                 "TRAVEL",
+                "FOOD_AND_DRINK",
+                "FOOD_AND_DRINK_FAST_FOOD",
             )
         ]
         with patch.object(main, "get_recent_transactions", return_value=rows):
@@ -1103,6 +1130,8 @@ class DashboardRepositoryTests(unittest.TestCase):
                     "plaid_category": "FOOD_AND_DRINK",
                     "custom_category": "TRAVEL",
                     "category": "TRAVEL",
+                    "plaid_primary_category": "FOOD_AND_DRINK",
+                    "plaid_detailed_category": "FOOD_AND_DRINK_FAST_FOOD",
                 }
             ],
         )
@@ -1321,6 +1350,554 @@ class DashboardRepositoryTests(unittest.TestCase):
                 main.dashboard_data("2026-12", USER)
 
         self.assertEqual(raised.exception.status_code, 503)
+
+    def test_supabase_dashboard_respects_custom_type_transfer_override(self):
+        """Verify that custom_type='Transfer' excludes from spending"""
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": "Transfer",  # User overrode as transfer
+                    "amount": Decimal("50.00"),
+                    "merchant": "Restaurant",
+                    "transaction_date": "2026-12-10",
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": None,  # Normal expense
+                    "amount": Decimal("25.00"),
+                    "merchant": "Cafe",
+                    "transaction_date": "2026-12-09",
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        # Only the normal expense should be counted, transfer should be skipped
+        self.assertEqual(dashboard["expenses"], 25.0)
+        self.assertEqual(dashboard["income"], 0.0)
+        self.assertEqual(dashboard["net_cash_flow"], -25.0)
+
+    def test_supabase_dashboard_respects_custom_type_payment_override(self):
+        """Verify that custom_type='Payment' excludes from spending"""
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": "Payment",  # User reclassified as payment
+                    "amount": Decimal("150.00"),
+                    "merchant": "Credit Card Payment",
+                    "transaction_date": "2026-12-10",
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": None,
+                    "amount": Decimal("30.00"),
+                    "merchant": "Groceries",
+                    "transaction_date": "2026-12-09",
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        # Only groceries should count, payment should be excluded
+        self.assertEqual(dashboard["expenses"], 30.0)
+
+    def test_supabase_dashboard_respects_custom_type_income_override(self):
+        """Verify that custom_type='Income' routes to income bucket"""
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": "Income",  # User reclassified as income
+                    "amount": Decimal("-100.00"),  # Negative = inflow
+                    "merchant": "Cashback",
+                    "transaction_date": "2026-12-10",
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        self.assertEqual(dashboard["income"], 100.0)
+        self.assertEqual(dashboard["expenses"], 0.0)
+        self.assertEqual(dashboard["refunds"], 0.0)
+
+    def test_supabase_dashboard_respects_custom_type_refund_override(self):
+        """Verify that custom_type='Refund' routes to refunds bucket"""
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": "Refund",  # User reclassified as refund
+                    "amount": Decimal("-50.00"),  # Negative = inflow
+                    "merchant": "Store Return",
+                    "transaction_date": "2026-12-10",
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": None,
+                    "amount": Decimal("75.00"),
+                    "merchant": "Restaurant",
+                    "transaction_date": "2026-12-09",
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        self.assertEqual(dashboard["expenses"], 75.0)
+        self.assertEqual(dashboard["refunds"], 50.0)
+        self.assertEqual(dashboard["income"], 0.0)
+
+    def test_supabase_dashboard_null_custom_type_uses_category_logic(self):
+        """Verify backward compatibility when custom_type is NULL"""
+        query = RecentTransactionsQuery(
+            rows=[
+                {
+                    "category": "TRANSFER_IN",
+                    "custom_category": None,
+                    "custom_type": None,  # NULL = use computed type
+                    "amount": Decimal("500.00"),
+                    "merchant": "Transfer",
+                    "transaction_date": "2026-12-10",
+                },
+                {
+                    "category": "INCOME",
+                    "custom_category": None,
+                    "custom_type": None,
+                    "amount": Decimal("-1000.00"),
+                    "merchant": "Salary",
+                    "transaction_date": "2026-12-01",
+                },
+                {
+                    "category": "FOOD_AND_DRINK",
+                    "custom_category": None,
+                    "custom_type": None,
+                    "amount": Decimal("25.00"),
+                    "merchant": "Coffee",
+                    "transaction_date": "2026-12-09",
+                },
+            ]
+        )
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        # Transfer should be skipped, income counted, expense counted
+        self.assertEqual(dashboard["expenses"], 25.0)
+        self.assertEqual(dashboard["income"], 1000.0)
+        self.assertEqual(dashboard["net_cash_flow"], 975.0)
+
+    def test_supabase_type_update_is_user_and_item_scoped(self):
+        """Verify that transaction type updates are properly scoped"""
+        query = RecentTransactionsQuery(rows=[{"id": "transaction-row-id"}])
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.supabase_client.get_supabase_user_client",
+            return_value=client,
+        ):
+            from app.supabase_client import update_supabase_transaction_type
+
+            updated = update_supabase_transaction_type(
+                USER_ID,
+                USER.access_token,
+                "plaid-txn-1",
+                "item-1",
+                "Transfer",
+            )
+
+        self.assertTrue(updated)
+        self.assertEqual(query.update_payload, {"custom_type": "Transfer"})
+        self.assertEqual(query.selected_fields, "id")
+        self.assertEqual(
+            query.filters,
+            [
+                ("user_id", USER_ID),
+                ("item_id", "item-1"),
+                ("plaid_transaction_id", "plaid-txn-1"),
+            ],
+        )
+
+    def test_supabase_type_reset_clears_only_the_override(self):
+        """Verify that reset sets custom_type to NULL"""
+        query = RecentTransactionsQuery(rows=[{"id": "transaction-row-id"}])
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.supabase_client.get_supabase_user_client",
+            return_value=client,
+        ):
+            from app.supabase_client import reset_supabase_transaction_type
+
+            reset = reset_supabase_transaction_type(
+                USER_ID,
+                USER.access_token,
+                "plaid-txn-1",
+                "item-1",
+            )
+
+        self.assertTrue(reset)
+        self.assertEqual(query.update_payload, {"custom_type": None})
+
+    def test_supabase_dashboard_query_includes_custom_type_field(self):
+        """Regression test: Verify get_supabase_dashboard_data retrieves custom_type from query"""
+        # Create transaction with custom_type override - Transfer overridden to Expense
+        query = RecentTransactionsQuery(rows=[
+            {
+                "category": "TRANSFER_OUT",
+                "custom_category": None,
+                "amount": -500.0,
+                "custom_type": "Expense",  # Override: treat transfer as expense
+            }
+        ])
+        client = RecentTransactionsClient(query)
+
+        with patch(
+            "app.dashboard_repository.get_supabase_user_client",
+            return_value=client,
+        ):
+            dashboard = get_supabase_dashboard_data(
+                USER_ID,
+                USER.access_token,
+                "2026-12",
+            )
+
+        # Verify custom_type was included in query fields
+        # The query should have included custom_type in its fields
+        self.assertIn("custom_type", query.selected_fields)
+
+        # With custom_type="Expense", the transfer should be counted as an expense (500.0)
+        # not excluded as a transfer
+        self.assertEqual(dashboard["expenses"], 500.0)
+        self.assertEqual(dashboard["income"], 0.0)
+        self.assertEqual(dashboard["net_cash_flow"], -500.0)
+
+    def test_phase3_effective_category_prioritizes_custom_over_plaid_detailed_over_primary(self):
+        """
+        Phase 3 test: Verify effective category logic prioritizes user overrides
+        over Plaid categories and uses detailed category when available.
+        """
+        # Test with SQLite dashboard query that now returns 6-tuple format
+        # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+
+        # Simulate rows from get_dashboard_transactions with Plaid categories
+        rows = [
+            # Row 1: User override should take precedence
+            (100.0, "FOOD_AND_DRINK", "Family > Child Support", None, "FOOD_AND_DRINK", "FOOD_AND_DRINK_FAST_FOOD"),
+
+            # Row 2: Plaid detailed should be used when no override
+            (50.0, "SHOPPING", None, None, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_ELECTRONICS"),
+
+            # Row 3: Plaid primary used when no detailed
+            (25.0, "TRAVEL", None, None, "TRAVEL", None),
+
+            # Row 4: Fallback to category field
+            (10.0, "FOOD_AND_DRINK", None, None, None, None),
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Verify expenses are calculated correctly
+        # All rows are expenses, so total should be 185.0
+        self.assertEqual(result["expenses"], 185.0)
+
+        # Verify effective categories are used in the category breakdown
+        categories = {c["category"]: c for c in result["categories"]}
+
+        # Category 1: User override
+        self.assertIn("Family > Child Support", categories)
+        self.assertEqual(categories["Family > Child Support"]["expenses"], 100.0)
+
+        # Category 2: Plaid detailed category
+        self.assertIn("GENERAL_MERCHANDISE_ELECTRONICS", categories)
+        self.assertEqual(categories["GENERAL_MERCHANDISE_ELECTRONICS"]["expenses"], 50.0)
+
+        # Category 3: Plaid primary category
+        self.assertIn("TRAVEL", categories)
+        self.assertEqual(categories["TRAVEL"]["expenses"], 25.0)
+
+        # Category 4: Fallback
+        self.assertIn("FOOD_AND_DRINK", categories)
+        self.assertEqual(categories["FOOD_AND_DRINK"]["expenses"], 10.0)
+
+    def test_phase3_dict_rows_with_plaid_categories(self):
+        """
+        Phase 3 test: Verify _summarize_finances handles dict rows
+        (from Supabase) with plaid_primary_category and plaid_detailed_category.
+        """
+        # Simulate rows from Supabase dashboard query (dict format)
+        rows = [
+            {
+                "amount": 100.0,
+                "category": "FOOD_AND_DRINK",
+                "custom_category": "Family > Child Support",
+                "custom_type": None,
+                "plaid_primary_category": "FOOD_AND_DRINK",
+                "plaid_detailed_category": "FOOD_AND_DRINK_FAST_FOOD",
+            },
+            {
+                "amount": 50.0,
+                "category": "SHOPPING",
+                "custom_category": None,
+                "custom_type": None,
+                "plaid_primary_category": "GENERAL_MERCHANDISE",
+                "plaid_detailed_category": "GENERAL_MERCHANDISE_ELECTRONICS",
+            },
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Verify expenses
+        self.assertEqual(result["expenses"], 150.0)
+
+        # Verify effective categories are used
+        categories = {c["category"]: c for c in result["categories"]}
+        self.assertIn("Family > Child Support", categories)
+        self.assertIn("GENERAL_MERCHANDISE_ELECTRONICS", categories)
+
+    def test_phase3_category_validation_accepts_primary_categories(self):
+        """
+        Phase 3 test: Verify category validation accepts primary categories.
+        """
+        from app.main import _is_valid_category
+
+        # All primary categories should be valid
+        for category in [
+            "FOOD_AND_DRINK",
+            "ENTERTAINMENT",
+            "TRANSFER_OUT",
+            "INCOME",
+            "Unknown",
+        ]:
+            self.assertTrue(_is_valid_category(category), f"{category} should be valid")
+
+    def test_phase3_category_validation_accepts_plaid_detailed_categories(self):
+        """
+        Phase 3 test: Verify category validation accepts Plaid detailed categories.
+        """
+        from app.main import _is_valid_category
+
+        # Sample detailed categories should be valid
+        for category in [
+            "FOOD_AND_DRINK_FAST_FOOD",
+            "FOOD_AND_DRINK_RESTAURANT",
+            "GENERAL_MERCHANDISE_ELECTRONICS",
+            "ENTERTAINMENT_MUSIC_AND_AUDIO",
+            "INCOME_SALARY",
+        ]:
+            self.assertTrue(_is_valid_category(category), f"{category} should be valid")
+
+    def test_phase3_category_validation_accepts_user_hierarchical_categories(self):
+        """
+        Phase 3 test: Verify category validation accepts user-defined hierarchical categories.
+        """
+        from app.main import _is_valid_category
+
+        # User-defined hierarchical categories should be valid
+        for category in [
+            "Family > Child Support",
+            "Family > Medical",
+            "Work > Software Development",
+            "Investments > Stocks",
+            "Home > Maintenance > Plumbing",
+        ]:
+            self.assertTrue(_is_valid_category(category), f"{category} should be valid")
+
+    def test_phase3_category_validation_rejects_invalid_categories(self):
+        """
+        Phase 3 test: Verify category validation rejects invalid categories.
+        """
+        from app.main import _is_valid_category
+
+        # Invalid categories should be rejected
+        for category in [
+            "MADE_UP",
+            "",
+            None,
+            "Family >",  # Incomplete hierarchy (empty part after strip)
+            "> Child Support",  # Missing first part (empty before >)
+            "Single",  # No hierarchy separator
+        ]:
+            self.assertFalse(_is_valid_category(category), f"{category} should be invalid")
+
+    def test_phase3_category_endpoint_accepts_detailed_categories(self):
+        """
+        Phase 3 test: Verify category PATCH endpoint accepts Plaid detailed categories.
+        """
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
+        try:
+            with patch.object(main, "DASHBOARD_DATA_SOURCE", "sqlite"), patch.object(
+                main, "DASHBOARD_PLAID_ENV", "sandbox"
+            ), patch.object(
+                main, "update_transaction_category", return_value=True
+            ) as update_override:
+                # Test with Plaid detailed category
+                response = client.patch(
+                    "/transactions/plaid-txn-1/category?item_id=item-1",
+                    json={"category": "FOOD_AND_DRINK_FAST_FOOD"},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["custom_category"], "FOOD_AND_DRINK_FAST_FOOD")
+                update_override.assert_called_once_with(
+                    "plaid-txn-1",
+                    "item-1",
+                    "FOOD_AND_DRINK_FAST_FOOD",
+                    environment="sandbox",
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
+
+    def test_phase3_category_endpoint_accepts_user_hierarchical_categories(self):
+        """
+        Phase 3 test: Verify category PATCH endpoint accepts user-defined hierarchical categories.
+        """
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
+        try:
+            with patch.object(main, "DASHBOARD_DATA_SOURCE", "sqlite"), patch.object(
+                main, "DASHBOARD_PLAID_ENV", "sandbox"
+            ), patch.object(
+                main, "update_transaction_category", return_value=True
+            ) as update_override:
+                # Test with user-defined hierarchical category
+                response = client.patch(
+                    "/transactions/plaid-txn-1/category?item_id=item-1",
+                    json={"category": "Family > Child Support"},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["custom_category"], "Family > Child Support")
+                update_override.assert_called_once_with(
+                    "plaid-txn-1",
+                    "item-1",
+                    "Family > Child Support",
+                    environment="sandbox",
+                )
+        finally:
+            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
+
+    def test_phase3_transaction_categories_endpoint_includes_detailed_categories(self):
+        """
+        Phase 3 test: Verify /transaction-categories endpoint includes Plaid detailed categories.
+        """
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_dashboard_user] = lambda: USER
+        try:
+            response = client.get("/transaction-categories")
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+
+            # Response should be an object with categories and mapping
+            self.assertIsInstance(data, dict)
+            self.assertIn("categories", data)
+            self.assertIn("detailedByPrimary", data)
+
+            categories = data["categories"]
+            detailed_by_primary = data["detailedByPrimary"]
+
+            # Should include primary categories
+            self.assertIn("FOOD_AND_DRINK", categories)
+            self.assertIn("ENTERTAINMENT", categories)
+
+            # Should include detailed categories
+            self.assertIn("FOOD_AND_DRINK_FAST_FOOD", categories)
+            self.assertIn("GENERAL_MERCHANDISE_ELECTRONICS", categories)
+            self.assertIn("INCOME_SALARY", categories)
+
+            # Categories should be sorted
+            self.assertEqual(categories, sorted(categories))
+
+            # Mapping should be correct
+            self.assertIn("FOOD_AND_DRINK", detailed_by_primary)
+            self.assertIn("FOOD_AND_DRINK_FAST_FOOD", detailed_by_primary["FOOD_AND_DRINK"])
+            self.assertIn("ENTERTAINMENT_CASINOS_AND_GAMBLING", detailed_by_primary["ENTERTAINMENT"])
+        finally:
+            main.app.dependency_overrides.pop(main.get_dashboard_user, None)
+
+    def test_phase3_category_override_survives_simulated_plaid_sync(self):
+        """
+        Phase 3 test: Verify user category override persists when Plaid updates detailed categories.
+
+        Scenario:
+        1. Transaction initially has Plaid primary category "FOOD_AND_DRINK"
+           and detailed category "FOOD_AND_DRINK_FAST_FOOD"
+        2. User overrides to "Family > Child Support"
+        3. Plaid sync updates transaction with new detailed category "FOOD_AND_DRINK_RESTAURANT"
+        4. User's override "Family > Child Support" should still be applied
+        """
+        # Simulate SQLite rows with custom override and new Plaid detailed category
+        rows = [
+            # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            (100.0, "FOOD_AND_DRINK", "Family > Child Support", None, "FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANT"),
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Verify expenses are calculated correctly
+        self.assertEqual(result["expenses"], 100.0)
+
+        # Verify effective category uses the user's override, not the new Plaid detailed category
+        categories = {c["category"]: c for c in result["categories"]}
+        self.assertIn("Family > Child Support", categories)
+        self.assertEqual(categories["Family > Child Support"]["expenses"], 100.0)
 
 
 if __name__ == "__main__":

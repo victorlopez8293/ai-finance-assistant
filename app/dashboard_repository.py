@@ -72,6 +72,44 @@ def _rounded_amount(amount):
     return float(amount.quantize(_CENT, rounding=ROUND_HALF_UP))
 
 
+def _get_effective_type(row):
+    """
+    Determine the effective transaction type for spending calculations.
+    If custom_type is set, use that; otherwise use computed flow_type.
+    """
+    custom_type = row.get("custom_type")
+    if custom_type:
+        return custom_type.lower()
+
+    # Compute flow_type based on category and amount
+    # This mirrors the logic from transaction_classifier
+    category = row.get("custom_category") or row.get("category")
+    amount = row.get("amount")
+
+    if not category or amount is None:
+        return "expense"  # Default
+
+    # Transfers are determined by category
+    if category in _TRANSFER_CATEGORIES:
+        return "transfer"
+
+    # Income category is special - check for INCOME prefix or exact match
+    if category == "INCOME" or (isinstance(category, str) and category.startswith("INCOME_")):
+        return "income"
+
+    # Payments
+    if category in {"LOAN_PAYMENTS", "LOAN_FEES"}:
+        return "payment"
+
+    # Default to expense for positive amounts, income-like for negative
+    amount_decimal = Decimal(str(amount))
+    if amount_decimal < 0:
+        # Negative amounts that aren't INCOME category default to refund
+        return "refund"
+
+    return "expense"
+
+
 def _summarize_finances(rows):
     income = Decimal("0")
     expenses = Decimal("0")
@@ -83,36 +121,80 @@ def _summarize_finances(rows):
             amount = row.get("amount")
             plaid_category = row.get("category")
             custom_category = row.get("custom_category")
+            plaid_primary_category = row.get("plaid_primary_category")
+            plaid_detailed_category = row.get("plaid_detailed_category")
         else:
-            amount, plaid_category, custom_category = row
+            # Tuple format variations:
+            # 4-tuple: (amount, category, custom_category, custom_type)
+            # 6-tuple: (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            if len(row) >= 6:
+                amount, plaid_category, custom_category, custom_type, plaid_primary_category, plaid_detailed_category = row[:6]
+            elif len(row) == 4:
+                amount, plaid_category, custom_category, custom_type = row
+                plaid_primary_category = None
+                plaid_detailed_category = None
+            else:
+                amount, plaid_category, custom_category = row
+                custom_type = None
+                plaid_primary_category = None
+                plaid_detailed_category = None
 
         if amount is None:
             continue
 
         amount = Decimal(str(amount))
-        category = custom_category or plaid_category or "Unknown"
-        if category in _TRANSFER_CATEGORIES or amount == 0:
+
+        # Compute effective category: custom > detailed > primary > fallback
+        effective_category = custom_category or plaid_detailed_category or plaid_primary_category or plaid_category or "Unknown"
+
+        # Skip zero amounts
+        if amount == 0:
+            continue
+
+        # Get effective type (custom override or computed)
+        # For dict rows, pass as-is; for tuple rows, convert to dict
+        if isinstance(row, dict):
+            effective_type = _get_effective_type(row)
+        else:
+            effective_type = _get_effective_type({
+                "category": plaid_category,
+                "custom_category": custom_category,
+                "custom_type": custom_type,
+                "amount": amount
+            })
+
+        # Skip transfers
+        if effective_type == "transfer":
+            continue
+
+        # Skip payments (they don't count as spending)
+        if effective_type == "payment":
             continue
 
         category_totals = categories.setdefault(
-            category,
+            effective_category,
             {
                 "income": Decimal("0"),
                 "expenses": Decimal("0"),
                 "refunds": Decimal("0"),
             },
         )
-        if amount < 0:
-            inflow = -amount
-            if category == "INCOME":
-                income += inflow
-                category_totals["income"] += inflow
-            else:
-                refunds += inflow
-                category_totals["refunds"] += inflow
-        else:
-            expenses += amount
-            category_totals["expenses"] += amount
+
+        # Route based on effective type
+        if effective_type == "income":
+            # Income is always a positive bucket, regardless of sign
+            inflow = abs(amount)
+            income += inflow
+            category_totals["income"] += inflow
+        elif effective_type == "refund":
+            # Refunds are always positive amounts
+            refund_amount = abs(amount)
+            refunds += refund_amount
+            category_totals["refunds"] += refund_amount
+        else:  # "expense" or unknown
+            expense_amount = abs(amount)
+            expenses += expense_amount
+            category_totals["expenses"] += expense_amount
 
     category_results = []
     for category, amounts in sorted(categories.items()):
@@ -241,7 +323,7 @@ def get_supabase_dashboard_data(user_id, access_token, month=None):
     rows = _fetch_supabase_transactions(
         user_id,
         access_token,
-        "category,custom_category,amount",
+        "category,custom_category,amount,custom_type,plaid_primary_category,plaid_detailed_category",
         month=month,
     )
     return _summarize_finances(rows)
@@ -292,7 +374,7 @@ def get_supabase_monthly_transactions(user_id, access_token, month):
         access_token,
         (
             "plaid_transaction_id,item_id,merchant,amount,transaction_date,"
-            "category,custom_category,pending"
+            "category,custom_category,plaid_primary_category,plaid_detailed_category,custom_type,pending"
             f"{revision_field},"
             "accounts!transactions_account_item_owner_fk("
             "plaid_account_id,name,official_name,mask,type,subtype)"
@@ -324,6 +406,9 @@ def get_supabase_monthly_transactions(user_id, access_token, month):
                 "plaid_category": row.get("category"),
                 "custom_category": row.get("custom_category"),
                 "category": row.get("custom_category") or row.get("category"),
+                "plaid_primary_category": row.get("plaid_primary_category"),
+                "plaid_detailed_category": row.get("plaid_detailed_category"),
+                "custom_type": row.get("custom_type"),
                 "account_id": account.get("plaid_account_id"),
                 "account_name": account.get("official_name") or account.get("name"),
                 "account_mask": account.get("mask"),
@@ -346,7 +431,7 @@ def get_supabase_monthly_transaction_context(user_id, access_token, month):
         access_token,
         (
             "plaid_transaction_id,item_id,amount,transaction_date,"
-            "category,custom_category,currency_code,pending,"
+            "category,custom_category,plaid_primary_category,plaid_detailed_category,currency_code,pending,"
             "accounts!transactions_account_item_owner_fk("
             "id,plaid_account_id,type,subtype,currency_code)"
         ),
@@ -375,6 +460,8 @@ def get_supabase_monthly_transaction_context(user_id, access_token, month):
                 "date": row.get("transaction_date"),
                 "plaid_category": row.get("category"),
                 "custom_category": row.get("custom_category"),
+                "plaid_primary_category": row.get("plaid_primary_category"),
+                "plaid_detailed_category": row.get("plaid_detailed_category"),
                 "display_category": (
                     row.get("custom_category")
                     or row.get("category")
@@ -451,12 +538,15 @@ def get_monthly_transactions(user: AuthenticatedUser, month):
                 "plaid_category": row[5],
                 "custom_category": row[6],
                 "category": row[6] or row[5],
-                "account_id": row[7],
+                "plaid_primary_category": row[7],
+                "plaid_detailed_category": row[8],
+                "custom_type": row[9],
+                "account_id": row[10],
                 "account_name": None,
                 "account_mask": None,
-                "account_type": row[9] if len(row) > 9 else None,
-                "account_subtype": row[10] if len(row) > 10 else None,
-                "pending": bool(row[8]) if row[8] is not None else False,
+                "account_type": row[12] if len(row) > 12 else None,
+                "account_subtype": row[13] if len(row) > 13 else None,
+                "pending": bool(row[11]) if len(row) > 11 and row[11] is not None else False,
             }
             for row in rows
         ]
@@ -484,14 +574,16 @@ def get_monthly_transaction_context(user: AuthenticatedUser, month):
                 "date": row[3],
                 "plaid_category": row[4],
                 "custom_category": row[5],
+                "plaid_primary_category": row[6],
+                "plaid_detailed_category": row[7],
                 "display_category": row[5] or row[4] or "Unknown",
-                "transaction_currency_code": row[6],
-                "pending": bool(row[7]) if row[7] is not None else None,
-                "account_id": row[8],
-                "account_relationship_id": row[9],
-                "account_type": row[10],
-                "account_subtype": row[11],
-                "account_currency_code": row[12],
+                "transaction_currency_code": row[8],
+                "pending": bool(row[9]) if row[9] is not None else None,
+                "account_id": row[10],
+                "account_relationship_id": row[11],
+                "account_type": row[12],
+                "account_subtype": row[13],
+                "account_currency_code": row[14],
             }
             for row in rows
         ]

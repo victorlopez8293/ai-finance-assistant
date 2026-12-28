@@ -1050,7 +1050,434 @@
                 padding-left: 10px;
             }
         }
-    </style>
+
+        /* Enhanced category selector styles */
+            .category-selector-wrapper {
+                display: flex;
+                gap: 8px;
+                align-items: center;
+                width: 100%;
+            }
+
+            .category-selector-trigger {
+                flex: 1;
+                padding: 8px 12px;
+                border: 1px solid #ddd;
+                border-radius: 4px;
+                background: white;
+                cursor: pointer;
+                font-size: .82rem;
+                text-align: left;
+                transition: border-color 0.2s, background-color 0.2s;
+            }
+
+            .category-selector-trigger:hover {
+                border-color: #999;
+                background: #fafaf8;
+            }
+
+            .category-selector-trigger:focus {
+                outline: none;
+                border-color: #315c4b;
+                background: #f0f1f0;
+            }
+
+            .category-selector-modal {
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                background: rgba(0, 0, 0, 0.5);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                z-index: 1000;
+                padding: 20px;
+            }
+
+            .category-selector-modal.hidden {
+                display: none;
+            }
+
+            #category-picker-modal.hidden {
+                display: none !important;
+            }
+
+            .category-picker {
+                background: white;
+                border-radius: 8px;
+                box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+                width: min(100%, 500px);
+                height: 75vh;
+                max-height: 90vh;
+                display: flex;
+                flex-direction: column;
+            }
+
+            .category-picker-header {
+                padding: 20px;
+                border-bottom: 1px solid #eee;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                flex-shrink: 0;
+            }
+
+            .category-picker-header h3 {
+                margin: 0;
+                font-size: 1.1rem;
+            }
+
+            .category-picker-search {
+                padding: 16px 20px;
+                border-bottom: 1px solid #eee;
+                flex-shrink: 0;
+            }
+
+            .category-picker-search input {
+                width: 100%;
+                padding: 8px 12px;
+                border: 1px solid #ddd;
+                border-radius: 4px;
+                font-size: .9rem;
+            }
+
+            .category-picker-search input:focus {
+                outline: none;
+                border-color: #315c4b;
+                background: #f9faf9;
+            }
+
+            .category-picker-content {
+                flex: 1;
+                min-height: 0;
+                overflow-y: auto;
+                padding: 8px 0;
+            }
+
+            .category-group {
+                border-bottom: 1px solid #f0f0f0;
+                display: none;
+            }
+
+            .category-group.visible {
+                display: block;
+            }
+
+            .category-group-header {
+                padding: 10px 20px 6px 20px;
+                font-size: .75rem;
+                font-weight: 600;
+                color: #728078;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+                cursor: pointer;
+                user-select: none;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .category-group-header:hover {
+                background: #f9faf9;
+            }
+
+            .category-group-header span:first-child {
+                display: inline-block;
+                width: 14px;
+                transition: transform 0.2s ease;
+                flex-shrink: 0;
+            }
+
+            .category-group-options {
+                display: none;
+                max-height: 0;
+                overflow: hidden;
+                transition: max-height 0.2s ease;
+            }
+
+            .category-group-options.expanded {
+                display: block;
+                max-height: none;
+            }
+
+            .category-group-label {
+                padding: 10px 20px 6px 20px;
+                font-size: .75rem;
+                font-weight: 600;
+                color: #728078;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+            }
+
+            .category-option {
+                padding: 12px 20px;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                font-size: .9rem;
+                transition: background-color 0.15s;
+                min-height: 44px;
+                user-select: none;
+                -webkit-touch-callout: none;
+            }
+
+            .category-option:hover {
+                background: #f0f4f2;
+            }
+
+            .category-option.selected {
+                background: #e8f1ed;
+                font-weight: 500;
+                color: #315c4b;
+            }
+
+            .category-option.selected::before {
+                content: '✓';
+                color: #315c4b;
+                font-weight: bold;
+                width: 20px;
+                flex-shrink: 0;
+            }
+
+            .category-option:not(.selected)::before {
+                width: 20px;
+                flex-shrink: 0;
+            }
+
+            .category-option-detailed {
+                padding-left: 48px;
+                font-size: .85rem;
+                color: #555;
+            }
+
+            .category-option-custom {
+                font-style: italic;
+                color: #666;
+            }
+
+            .category-picker-footer {
+                padding: 16px 20px;
+                border-top: 1px solid #eee;
+                display: flex;
+                gap: 10px;
+                justify-content: flex-end;
+                flex-shrink: 0;
+            }
+
+            .category-picker-footer button {
+                padding: 8px 16px;
+                border: 1px solid #ddd;
+                border-radius: 4px;
+                background: white;
+                cursor: pointer;
+                font-size: .9rem;
+                transition: background-color 0.2s;
+            }
+
+            .category-picker-footer button:hover {
+                background: #f7f8f6;
+            }
+
+            .category-picker-footer .reset-button {
+                color: #c85451;
+            }
+
+            .category-picker-footer .reset-button:hover {
+                background: #f9ede9;
+            }
+
+            .category-picker-footer .save-button {
+                background: #315c4b;
+                color: white;
+                border-color: #315c4b;
+            }
+
+            .category-picker-footer .save-button:hover {
+                background: #245042;
+            }
+
+            .category-picker-footer .save-button:disabled {
+                background: #ccc;
+                border-color: #ccc;
+                cursor: not-allowed;
+            }
+
+            /* Transaction type selector styles */
+            .type-selector-wrapper {
+                display: flex;
+                gap: 8px;
+                align-items: center;
+                width: 100%;
+            }
+
+            .type-selector-trigger {
+                flex: 1;
+                padding: 8px 12px;
+                border: 1px solid #ddd;
+                border-radius: 4px;
+                background: white;
+                cursor: pointer;
+                font-size: .82rem;
+                text-align: left;
+                transition: border-color 0.2s, background-color 0.2s;
+            }
+
+            .type-selector-trigger:hover {
+                border-color: #999;
+                background: #fafaf8;
+            }
+
+            .type-selector-trigger:focus {
+                outline: none;
+                border-color: #315c4b;
+                background: #f0f1f0;
+            }
+
+            .type-selector-modal {
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                background: rgba(0, 0, 0, 0.5);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                z-index: 1000;
+                padding: 20px;
+            }
+
+            .type-selector-modal.hidden {
+                display: none;
+            }
+
+            #type-picker-modal.hidden {
+                display: none !important;
+            }
+
+            .type-picker {
+                background: white;
+                border-radius: 8px;
+                box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+                width: min(100%, 400px);
+                display: flex;
+                flex-direction: column;
+            }
+
+            .type-picker-header {
+                padding: 20px;
+                border-bottom: 1px solid #eee;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+            }
+
+            .type-picker-header h3 {
+                margin: 0;
+                font-size: 1.1rem;
+            }
+
+            .type-picker-content {
+                padding: 8px 0;
+                max-height: 60vh;
+                overflow-y: auto;
+            }
+
+            .type-option {
+                padding: 12px 20px;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                font-size: .9rem;
+                transition: background-color 0.15s;
+                min-height: 44px;
+                user-select: none;
+                -webkit-touch-callout: none;
+            }
+
+            .type-option:hover {
+                background: #f0f4f2;
+            }
+
+            .type-option.selected {
+                background: #e8f1ed;
+                font-weight: 500;
+                color: #315c4b;
+            }
+
+            .type-option.selected::before {
+                content: '✓';
+                color: #315c4b;
+                font-weight: bold;
+                width: 20px;
+                flex-shrink: 0;
+            }
+
+            .type-option:not(.selected)::before {
+                width: 20px;
+                flex-shrink: 0;
+            }
+
+            .type-picker-footer {
+                padding: 16px 20px;
+                border-top: 1px solid #eee;
+                display: flex;
+                gap: 10px;
+                justify-content: flex-end;
+            }
+
+            .type-picker-footer button {
+                padding: 8px 16px;
+                border: 1px solid #ddd;
+                border-radius: 4px;
+                background: white;
+                cursor: pointer;
+                font-size: .9rem;
+                transition: background-color 0.2s;
+            }
+
+            .type-picker-footer button:hover {
+                background: #f7f8f6;
+            }
+
+            .type-picker-footer .reset-button {
+                color: #c85451;
+            }
+
+            .type-picker-footer .reset-button:hover {
+                background: #f9ede9;
+            }
+
+            .type-picker-footer .save-button {
+                background: #315c4b;
+                color: white;
+                border-color: #315c4b;
+            }
+
+            .type-picker-footer .save-button:hover {
+                background: #245042;
+            }
+
+            .type-picker-footer .save-button:disabled {
+                background: #ccc;
+                border-color: #ccc;
+                cursor: not-allowed;
+            }
+
+            .transaction-type-label {
+                font-size: .75rem;
+                font-weight: 600;
+                color: #728078;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+                display: block;
+                margin-bottom: 4px;
+            }
+        </style>
 </head>
 
 <body>
@@ -1268,6 +1695,7 @@
         let activeUserId = null;
         let supabaseClient = null;
         let transactionCategories = [];
+        let detailedCategoriesByPrimary = {};
         let accountDialogTarget = null;
 
         const loginPanel = document.getElementById('login-panel');
@@ -1321,6 +1749,42 @@
                 'error-state',
                 Boolean(message) && isError
             );
+        }
+
+        /**
+         * After transaction list refresh, find and scroll to the edited transaction.
+         * Supports both recent and monthly transaction views.
+         * @param {string} transactionId - The ID of the transaction to find
+         * @param {boolean} showMonthlyDetails - Whether in monthly details view
+         * @param {number} fallbackScrollTop - Scroll position to restore if transaction not found
+         */
+        function restoreTransactionPosition(transactionId, showMonthlyDetails, fallbackScrollTop) {
+            const container = showMonthlyDetails
+                ? document.getElementById('monthly-transactions')
+                : document.getElementById('recent-transactions');
+
+            if (!container) return;
+
+            const parentContainer = container.parentElement;
+            if (!parentContainer) return;
+
+            // Try to find the edited transaction by its data attribute
+            const transactionRow = container.querySelector(`[data-transaction-id="${transactionId}"]`);
+
+            if (transactionRow) {
+                // Transaction still visible - scroll to it
+                const rect = transactionRow.getBoundingClientRect();
+                const parentRect = parentContainer.getBoundingClientRect();
+
+                // Calculate scroll offset to center the transaction in view
+                const offset = transactionRow.offsetTop - (parentContainer.clientHeight / 3);
+                parentContainer.scrollTop = Math.max(0, offset);
+            } else if (Number.isInteger(fallbackScrollTop)) {
+                // Transaction not found (might have been filtered/removed)
+                // Restore previous scroll position
+                const maxScroll = parentContainer.scrollHeight - parentContainer.clientHeight;
+                parentContainer.scrollTop = Math.min(fallbackScrollTop, maxScroll);
+            }
         }
 
         function accountDescription(account) {
@@ -2206,6 +2670,8 @@
                 row.className = `transaction-row${
                     showMonthlyDetails ? ' monthly-transaction-row' : ''
                 }`;
+                // Add data attribute for transaction identification and restoration
+                row.setAttribute('data-transaction-id', item.id);
 
                 const details = document.createElement('div');
                 const merchant = document.createElement('p');
@@ -2278,111 +2744,940 @@
                     const categoryControl = document.createElement('div');
                     categoryControl.className = 'transaction-category-control';
 
+                    // Determine effective category and source
+                    const effectiveCategory = item.custom_category || item.plaid_detailed_category || item.plaid_primary_category || null;
+                    const categorySource = item.custom_category
+                        ? 'Custom'
+                        : item.plaid_detailed_category
+                        ? 'Plaid Detailed'
+                        : item.plaid_primary_category
+                        ? 'Plaid Primary'
+                        : 'Unknown';
+
                     const categoryLabel = document.createElement('span');
                     categoryLabel.className = 'transaction-category-label';
-                    categoryLabel.textContent = item.plaid_category
-                        ? `Plaid: ${item.plaid_category.replaceAll('_', ' ')}`
-                        : 'Plaid: Uncategorized';
-
-                    const categorySelect = document.createElement('select');
-                    categorySelect.className = 'transaction-category-select';
-                    categorySelect.setAttribute(
-                        'aria-label',
-                        `Change category for ${item.merchant || 'transaction'}`
-                    );
-
-                    const currentCategory = item.custom_category || item.plaid_category;
-                    const categoryOptions = [...transactionCategories];
-                    if (currentCategory && !categoryOptions.includes(currentCategory)) {
-                        categoryOptions.push(currentCategory);
+                    if (effectiveCategory) {
+                        categoryLabel.textContent = `${categorySource}: ${effectiveCategory.replaceAll('_', ' ')}`;
+                    } else {
+                        categoryLabel.textContent = 'No category';
                     }
-                    if (!currentCategory) {
-                        const placeholder = document.createElement('option');
-                        placeholder.value = '';
-                        placeholder.textContent = 'Select category';
-                        placeholder.selected = true;
-                        placeholder.disabled = true;
-                        categorySelect.append(placeholder);
-                    }
-                    categoryOptions.forEach(category => {
-                        const option = document.createElement('option');
-                        option.value = category;
-                        option.textContent = category.replaceAll('_', ' ');
-                        option.selected = category === currentCategory;
-                        option.disabled = (
-                            category === currentCategory
-                            && !transactionCategories.includes(category)
-                        );
-                        categorySelect.append(option);
+
+                    const categoryButton = document.createElement('button');
+                    categoryButton.type = 'button';
+                    categoryButton.className = 'category-selector-trigger';
+                    categoryButton.textContent = effectiveCategory ? effectiveCategory.replaceAll('_', ' ') : 'Select category';
+                    categoryButton.setAttribute('aria-label', `Change category for ${item.merchant || 'transaction'}`);
+
+                    // Create and manage the category picker modal
+                    categoryButton.addEventListener('click', () => {
+                        showCategoryPicker(item, effectiveCategory, transactionCategories, showMonthlyDetails);
                     });
 
-                    const resetOption = document.createElement('option');
-                    resetOption.value = '__reset_to_plaid__';
-                    resetOption.textContent = 'Reset to Plaid Category';
-                    resetOption.disabled = !item.custom_category;
-                    categorySelect.append(resetOption);
-                    categorySelect.addEventListener('change', async () => {
-                        const selectedCategory = categorySelect.value;
-                        categorySelect.disabled = true;
-                        if (showMonthlyDetails) {
-                            setTransactionMessage('');
-                        } else {
-                            setDashboardMessage('');
-                        }
-
-                        try {
-                            const itemQuery = new URLSearchParams({
-                                item_id: item.item_id
-                            });
-                            if (Number.isInteger(item.category_revision)) {
-                                itemQuery.set('expected_revision', item.category_revision);
-                                itemQuery.set('operation_id', crypto.randomUUID());
-                            }
-                            const reset = selectedCategory === '__reset_to_plaid__';
-                            await fetchJson(
-                                `/transactions/${encodeURIComponent(item.id)}/category?${itemQuery}`,
-                                reset
-                                    ? { method: 'DELETE' }
-                                    : {
-                                        method: 'PATCH',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ category: selectedCategory })
-                                    }
-                            );
-                            await Promise.all([
-                                loadDashboard(),
-                                loadRecentTransactions(),
-                                showMonthlyDetails
-                                    ? loadMonthlyTransactions()
-                                    : Promise.resolve()
-                            ]);
-                            const message = (
-                                reset
-                                    ? 'Transaction category reset to Plaid.'
-                                    : 'Transaction category updated.'
-                            );
-                            if (showMonthlyDetails) {
-                                setTransactionMessage(message);
-                            } else {
-                                setDashboardMessage(message);
-                            }
-                        } catch (error) {
-                            if (showMonthlyDetails) {
-                                await loadMonthlyTransactions();
-                                setTransactionMessage(error.message, true);
-                            } else {
-                                setDashboardMessage(error.message, true);
-                                await loadRecentTransactions();
-                            }
-                            categorySelect.disabled = false;
-                        }
-                    });
-
-                    categoryControl.append(categoryLabel, categorySelect);
+                    categoryControl.append(categoryLabel, categoryButton);
                     row.append(categoryControl);
+                }
+
+                if (allowCategoryEdits) {
+                    const typeControl = document.createElement('div');
+                    typeControl.className = 'type-selector-wrapper';
+
+                    const typeLabel = document.createElement('span');
+                    typeLabel.className = 'transaction-type-label';
+                    typeLabel.textContent = 'Type';
+
+                    // Determine effective transaction type
+                    let effectiveType = null;
+                    let typeSource = null;
+                    if (item.custom_type) {
+                        effectiveType = item.custom_type;
+                        typeSource = 'Custom';
+                    } else if (item.classification_preview && showMonthlyDetails) {
+                        const preview = item.classification_preview;
+                        effectiveType = preview.flow_type === 'ambiguous'
+                            ? preview.candidate_flow_type
+                            : preview.flow_type;
+                        typeSource = preview.needs_review ? 'Auto (review)' : 'Auto';
+                    } else {
+                        // Compute type for dashboard view (non-monthly details)
+                        const category = item.category || item.plaid_category;
+                        if (category === 'TRANSFER_IN' || category === 'TRANSFER_OUT') {
+                            effectiveType = 'transfer';
+                            typeSource = 'Auto';
+                        } else if (item.amount === 0) {
+                            effectiveType = 'neutral';
+                            typeSource = 'Auto';
+                        } else if (item.amount < 0) {
+                            effectiveType = category === 'INCOME' ? 'income' : 'refund';
+                            typeSource = 'Auto';
+                        } else {
+                            effectiveType = 'expense';
+                            typeSource = 'Auto';
+                        }
+                    }
+
+                    const typeButton = document.createElement('button');
+                    typeButton.type = 'button';
+                    typeButton.className = 'type-selector-trigger';
+                    typeButton.textContent = effectiveType
+                        ? effectiveType.replaceAll('_', ' ').replace(/^(.)/, c => c.toUpperCase())
+                        : 'Select type';
+                    typeButton.setAttribute('aria-label', `Change type for ${item.merchant || 'transaction'}`);
+
+                    typeButton.addEventListener('click', () => {
+                        showTypePicker(item, effectiveType, showMonthlyDetails);
+                    });
+
+                    typeControl.append(typeLabel, typeButton);
+                    row.append(typeControl);
                 }
                 container.append(row);
             });
+        }
+
+        // Category picker modal management
+        let currentCategoryPickerItem = null;
+        let categoryPickerModal = null;
+
+        function createCategoryPickerModal() {
+            if (categoryPickerModal) return categoryPickerModal;
+
+            const modal = document.createElement('div');
+            modal.className = 'category-selector-modal hidden';
+            modal.id = 'category-picker-modal';
+
+            const picker = document.createElement('div');
+            picker.className = 'category-picker';
+
+            const header = document.createElement('div');
+            header.className = 'category-picker-header';
+            const title = document.createElement('h3');
+            title.textContent = 'Select Category';
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.textContent = '✕';
+            closeBtn.setAttribute('aria-label', 'Close category picker');
+            closeBtn.style.background = 'none';
+            closeBtn.style.border = 'none';
+            closeBtn.style.cursor = 'pointer';
+            closeBtn.style.fontSize = '1.5rem';
+            closeBtn.style.padding = '0 8px';
+            closeBtn.style.width = '40px';
+            closeBtn.style.height = '40px';
+            closeBtn.style.minWidth = '44px';
+            closeBtn.style.minHeight = '44px';
+            closeBtn.style.display = 'flex';
+            closeBtn.style.alignItems = 'center';
+            closeBtn.style.justifyContent = 'center';
+            closeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                closeCategoryPicker();
+            });
+            header.append(title, closeBtn);
+
+            const search = document.createElement('div');
+            search.className = 'category-picker-search';
+            const searchInput = document.createElement('input');
+            searchInput.type = 'text';
+            searchInput.placeholder = 'Search categories...';
+            searchInput.id = 'category-search';
+            search.append(searchInput);
+
+            const content = document.createElement('div');
+            content.className = 'category-picker-content';
+            content.id = 'category-picker-content';
+
+            const footer = document.createElement('div');
+            footer.className = 'category-picker-footer';
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'reset-button';
+            resetBtn.textContent = 'Reset to Plaid';
+            resetBtn.id = 'category-reset-btn';
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'save-button';
+            saveBtn.textContent = 'Save';
+            saveBtn.id = 'category-save-btn';
+            footer.append(resetBtn, saveBtn);
+
+            picker.append(header, search, content, footer);
+            modal.append(picker);
+
+            // Plaid primary category display names - must include all from backend
+            const plaidPrimaryCategories = {
+                'BANK_FEES': 'Bank Fees',
+                'ENTERTAINMENT': 'Entertainment',
+                'FOOD_AND_DRINK': 'Food & Drink',
+                'GENERAL_MERCHANDISE': 'General Merchandise',
+                'GENERAL_SERVICES': 'General Services',
+                'GOVERNMENT_AND_NON_PROFIT': 'Government & Non-Profit',
+                'HOME_IMPROVEMENT': 'Home Improvement',
+                'INCOME': 'Income',
+                'LOAN_DISBURSEMENTS': 'Loan Disbursements',
+                'LOAN_PAYMENTS': 'Loan Payments',
+                'MEDICAL': 'Medical',
+                'OTHER': 'Other',
+                'PERSONAL_CARE': 'Personal Care',
+                'RENT_AND_UTILITIES': 'Rent & Utilities',
+                'TRANSFER_IN': 'Transfer In',
+                'TRANSFER_OUT': 'Transfer Out',
+                'TRANSPORTATION': 'Transportation',
+                'TRAVEL': 'Travel',
+                'Unknown': 'Unknown'
+            };
+
+            // Store for reuse in showCategoryPicker
+            modal._plaidPrimaryCategories = plaidPrimaryCategories;
+
+            // Set up search input handler - only once
+            const handleSearch = (e) => {
+                const query = e.target.value.toLowerCase();
+                const groups = document.querySelectorAll('.category-group');
+                groups.forEach(group => {
+                    const options = group.querySelectorAll('.category-option');
+                    const optionsContainer = group.querySelector('.category-group-options');
+                    const groupHeader = group.querySelector('.category-group-header');
+                    const chevron = groupHeader ? groupHeader.querySelector('span:first-child') : null;
+
+                    const visible = Array.from(options).filter(opt => {
+                        return opt.textContent.toLowerCase().includes(query);
+                    });
+
+                    if (visible.length > 0 || query === '') {
+                        group.classList.add('visible');
+                        options.forEach(opt => {
+                            opt.style.display = visible.length > 0 && query !== ''
+                                ? (visible.includes(opt) ? 'flex' : 'none')
+                                : 'flex';
+                        });
+
+                        // Auto-expand collapsible groups when searching
+                        if (optionsContainer && query !== '') {
+                            optionsContainer.style.display = 'block';
+                            optionsContainer.style.maxHeight = 'none';
+                            if (chevron) chevron.style.transform = 'rotate(90deg)';
+                        }
+                    } else {
+                        group.classList.remove('visible');
+                    }
+                });
+            };
+
+            // Remove old listener if it exists
+            if (modal._searchInputListener) {
+                searchInput.removeEventListener('input', modal._searchInputListener);
+            }
+            modal._searchInputListener = handleSearch;
+            searchInput.addEventListener('input', handleSearch);
+
+            document.body.append(modal);
+
+            // Click on modal background to close
+            const handleBackgroundClick = (e) => {
+                if (e.target === modal) {
+                    closeCategoryPicker();
+                }
+            };
+            if (modal._backgroundClickListener) {
+                modal.removeEventListener('click', modal._backgroundClickListener);
+            }
+            modal._backgroundClickListener = handleBackgroundClick;
+            modal.addEventListener('click', handleBackgroundClick);
+
+            categoryPickerModal = modal;
+            return modal;
+        }
+
+        function showCategoryPicker(item, currentCategory, allCategories, showMonthlyDetails = false) {
+            currentCategoryPickerItem = item;
+            const modal = createCategoryPickerModal();
+            const content = document.getElementById('category-picker-content');
+            const searchInput = document.getElementById('category-search');
+            const saveBtn = document.getElementById('category-save-btn');
+            const resetBtn = document.getElementById('category-reset-btn');
+
+            searchInput.value = '';
+            content.replaceChildren();
+
+            let selectedCategory = currentCategory;
+
+            // Detailed category display label mapping
+            const detailedCategoryLabels = {
+                'BANK_FEES_ATM_FEES': 'ATM Fees',
+                'BANK_FEES_CASH_ADVANCE': 'Cash Advance',
+                'BANK_FEES_FOREIGN_TRANSACTION_FEES': 'Foreign Transaction',
+                'BANK_FEES_INSUFFICIENT_FUNDS': 'Insufficient Funds',
+                'BANK_FEES_INTEREST_CHARGE': 'Interest Charge',
+                'BANK_FEES_LATE_FEES': 'Late Fees',
+                'BANK_FEES_OTHER_BANK_FEES': 'Other Fees',
+                'BANK_FEES_OVERDRAFT_FEES': 'Overdraft Fees',
+                'ENTERTAINMENT_CASINOS_AND_GAMBLING': 'Gambling',
+                'ENTERTAINMENT_MUSIC_AND_AUDIO': 'Music & Audio',
+                'ENTERTAINMENT_OTHER_ENTERTAINMENT': 'Other Entertainment',
+                'ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS': 'Events & Attractions',
+                'ENTERTAINMENT_TV_AND_MOVIES': 'Movies & TV',
+                'ENTERTAINMENT_VIDEO_GAMES': 'Video Games',
+                'FOOD_AND_DRINK_BEER_WINE_AND_LIQUOR': 'Alcohol',
+                'FOOD_AND_DRINK_COFFEE': 'Coffee',
+                'FOOD_AND_DRINK_FAST_FOOD': 'Fast Food',
+                'FOOD_AND_DRINK_GROCERIES': 'Groceries',
+                'FOOD_AND_DRINK_OTHER_FOOD_AND_DRINK': 'Other Food & Drink',
+                'FOOD_AND_DRINK_RESTAURANT': 'Restaurants',
+                'FOOD_AND_DRINK_VENDING_MACHINES': 'Vending Machines',
+                'GENERAL_MERCHANDISE_BOOKSTORES_AND_NEWSSTANDS': 'Books & Magazines',
+                'GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES': 'Clothing',
+                'GENERAL_MERCHANDISE_CONVENIENCE_STORES': 'Convenience Store',
+                'GENERAL_MERCHANDISE_DEPARTMENT_STORES': 'Department Store',
+                'GENERAL_MERCHANDISE_DISCOUNT_STORES': 'Discount Store',
+                'GENERAL_MERCHANDISE_ELECTRONICS': 'Electronics',
+                'GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES': 'Gifts & Novelties',
+                'GENERAL_MERCHANDISE_OFFICE_SUPPLIES': 'Office Supplies',
+                'GENERAL_MERCHANDISE_ONLINE_MARKETPLACES': 'Online Marketplace',
+                'GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE': 'Other Merchandise',
+                'GENERAL_MERCHANDISE_PET_SUPPLIES': 'Pet Supplies',
+                'GENERAL_MERCHANDISE_SPORTING_GOODS': 'Sporting Goods',
+                'GENERAL_MERCHANDISE_SUPERSTORES': 'Superstore',
+                'GENERAL_MERCHANDISE_TOBACCO_AND_VAPE': 'Tobacco & Vape',
+                'GENERAL_SERVICES_ACCOUNTING_AND_FINANCIAL_PLANNING': 'Accounting',
+                'GENERAL_SERVICES_AUTOMOTIVE': 'Automotive Service',
+                'GENERAL_SERVICES_CHILDCARE': 'Childcare',
+                'GENERAL_SERVICES_CONSULTING_AND_LEGAL': 'Legal & Consulting',
+                'GENERAL_SERVICES_EDUCATION': 'Education',
+                'GENERAL_SERVICES_INSURANCE': 'Insurance',
+                'GENERAL_SERVICES_OTHER_GENERAL_SERVICES': 'Other Services',
+                'GENERAL_SERVICES_POSTAGE_AND_SHIPPING': 'Shipping & Postage',
+                'GENERAL_SERVICES_STORAGE': 'Storage',
+                'GOVERNMENT_AND_NON_PROFIT_DONATIONS': 'Donations',
+                'GOVERNMENT_AND_NON_PROFIT_GOVERNMENT_DEPARTMENTS_AND_AGENCIES': 'Government',
+                'GOVERNMENT_AND_NON_PROFIT_OTHER_GOVERNMENT_AND_NON_PROFIT': 'Other Non-Profit',
+                'GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT': 'Tax Payment',
+                'HOME_IMPROVEMENT_FURNITURE': 'Furniture',
+                'HOME_IMPROVEMENT_HARDWARE': 'Hardware',
+                'HOME_IMPROVEMENT_OTHER_HOME_IMPROVEMENT': 'Other Home Improvement',
+                'HOME_IMPROVEMENT_REPAIR_AND_MAINTENANCE': 'Repairs & Maintenance',
+                'HOME_IMPROVEMENT_SECURITY': 'Security',
+                'INCOME_CHILD_SUPPORT': 'Child Support',
+                'INCOME_CONTRACTOR': 'Contractor Income',
+                'INCOME_DIVIDENDS': 'Dividends',
+                'INCOME_GIG_ECONOMY': 'Gig Economy',
+                'INCOME_INTEREST_EARNED': 'Interest Earned',
+                'INCOME_LONG_TERM_DISABILITY': 'Long-term Disability',
+                'INCOME_MILITARY': 'Military',
+                'INCOME_OTHER': 'Other Income',
+                'INCOME_RENTAL': 'Rental Income',
+                'INCOME_RETIREMENT_PENSION': 'Retirement/Pension',
+                'INCOME_SALARY': 'Salary',
+                'INCOME_TAX_REFUND': 'Tax Refund',
+                'INCOME_UNEMPLOYMENT': 'Unemployment',
+                'LOAN_DISBURSEMENTS_AUTO': 'Auto Loan',
+                'LOAN_DISBURSEMENTS_CASH_ADVANCES': 'Cash Advance',
+                'LOAN_DISBURSEMENTS_EWA': 'Early Wage Access',
+                'LOAN_DISBURSEMENTS_MORTGAGE': 'Mortgage',
+                'LOAN_DISBURSEMENTS_OTHER_DISBURSEMENT': 'Other Loan',
+                'LOAN_DISBURSEMENTS_PERSONAL': 'Personal Loan',
+                'LOAN_DISBURSEMENTS_STUDENT': 'Student Loan',
+                'LOAN_PAYMENTS_BNPL': 'Buy Now Pay Later',
+                'LOAN_PAYMENTS_CAR_PAYMENT': 'Car Payment',
+                'LOAN_PAYMENTS_CASH_ADVANCES': 'Cash Advance Payment',
+                'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT': 'Credit Card Payment',
+                'LOAN_PAYMENTS_EWA': 'Early Wage Access Payment',
+                'LOAN_PAYMENTS_MORTGAGE_PAYMENT': 'Mortgage Payment',
+                'LOAN_PAYMENTS_OTHER_PAYMENT': 'Other Loan Payment',
+                'LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT': 'Personal Loan Payment',
+                'LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT': 'Student Loan Payment',
+                'MEDICAL_DENTAL_CARE': 'Dental',
+                'MEDICAL_EYE_CARE': 'Eye Care',
+                'MEDICAL_NURSING_CARE': 'Nursing Care',
+                'MEDICAL_OTHER_MEDICAL': 'Other Medical',
+                'MEDICAL_PHARMACIES_AND_SUPPLEMENTS': 'Pharmacy & Supplements',
+                'MEDICAL_PRIMARY_CARE': 'Doctor Visit',
+                'MEDICAL_VETERINARY_SERVICES': 'Veterinary Care',
+                'OTHER_OTHER': 'Other',
+                'PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS': 'Gym & Fitness',
+                'PERSONAL_CARE_HAIR_AND_BEAUTY': 'Hair & Beauty',
+                'PERSONAL_CARE_LAUNDRY_AND_DRY_CLEANING': 'Laundry & Dry Cleaning',
+                'PERSONAL_CARE_OTHER_PERSONAL_CARE': 'Other Personal Care',
+                'RENT_AND_UTILITIES_GAS_AND_ELECTRICITY': 'Gas & Electricity',
+                'RENT_AND_UTILITIES_INTERNET_AND_CABLE': 'Internet & Cable',
+                'RENT_AND_UTILITIES_OTHER_UTILITIES': 'Other Utilities',
+                'RENT_AND_UTILITIES_RENT': 'Rent',
+                'RENT_AND_UTILITIES_SEWAGE_AND_WASTE_MANAGEMENT': 'Waste Management',
+                'RENT_AND_UTILITIES_TELEPHONE': 'Phone',
+                'RENT_AND_UTILITIES_WATER': 'Water',
+                'TRANSFER_IN_ACCOUNT_TRANSFER': 'Account Transfer',
+                'TRANSFER_IN_DEPOSIT': 'Deposit',
+                'TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS': 'Investment Transfer',
+                'TRANSFER_IN_OTHER_TRANSFER_IN': 'Other Transfer In',
+                'TRANSFER_IN_SAVINGS': 'Savings Transfer',
+                'TRANSFER_IN_TRANSFER_IN_FROM_APPS': 'App Transfer',
+                'TRANSFER_IN_WIRE': 'Wire Transfer',
+                'TRANSFER_OUT_ACCOUNT_TRANSFER': 'Account Transfer',
+                'TRANSFER_OUT_CRYPTO': 'Crypto Transfer',
+                'TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS': 'Investment Transfer',
+                'TRANSFER_OUT_OTHER_TRANSFER_OUT': 'Other Transfer Out',
+                'TRANSFER_OUT_SAVINGS': 'Savings Transfer',
+                'TRANSFER_OUT_TRANSFER_OUT_FROM_APPS': 'App Transfer',
+                'TRANSFER_OUT_WIRE': 'Wire Transfer',
+                'TRANSFER_OUT_WITHDRAWAL': 'Withdrawal',
+                'TRANSPORTATION_BIKES_AND_SCOOTERS': 'Bikes & Scooters',
+                'TRANSPORTATION_GAS': 'Gas',
+                'TRANSPORTATION_OTHER_TRANSPORTATION': 'Other Transportation',
+                'TRANSPORTATION_PARKING': 'Parking',
+                'TRANSPORTATION_PUBLIC_TRANSIT': 'Public Transit',
+                'TRANSPORTATION_TAXIS_AND_RIDE_SHARES': 'Rideshare',
+                'TRANSPORTATION_TOLLS': 'Tolls',
+                'TRAVEL_FLIGHTS': 'Flights',
+                'TRAVEL_LODGING': 'Lodging',
+                'TRAVEL_OTHER_TRAVEL': 'Other Travel',
+                'TRAVEL_RENTAL_CARS': 'Car Rental'
+            };
+
+            // Helper function to update button states when category changes
+            const updateButtonStates = () => {
+                saveBtn.disabled = selectedCategory === currentCategory;
+            };
+
+            // Get plaidPrimaryCategories from modal
+            const plaidPrimaryCategories = modal._plaidPrimaryCategories;
+
+            // Build category groups using authoritative backend mapping
+            const grouped = new Map();
+            const userDefined = [];
+            const seenCategories = new Set();
+
+            // Build a set of all known Plaid detailed categories from the backend mapping
+            const knownPlaidDetailedCategories = new Set();
+            if (detailedCategoriesByPrimary && typeof detailedCategoriesByPrimary === 'object') {
+                Object.values(detailedCategoriesByPrimary).forEach(detailedList => {
+                    if (Array.isArray(detailedList)) {
+                        detailedList.forEach(cat => knownPlaidDetailedCategories.add(cat));
+                    }
+                });
+            }
+
+            allCategories.forEach(cat => {
+                // Skip duplicates
+                if (seenCategories.has(cat)) return;
+                seenCategories.add(cat);
+
+                // Check if this is a Plaid primary category
+                if (plaidPrimaryCategories[cat]) {
+                    if (!grouped.has(cat)) {
+                        grouped.set(cat, []);
+                    }
+                } else if (knownPlaidDetailedCategories.has(cat)) {
+                    // This is a known Plaid detailed category - find its primary
+                    let primary = null;
+                    if (detailedCategoriesByPrimary && typeof detailedCategoriesByPrimary === 'object') {
+                        for (const [primaryKey, detailedList] of Object.entries(detailedCategoriesByPrimary)) {
+                            if (Array.isArray(detailedList) && detailedList.includes(cat)) {
+                                primary = primaryKey;
+                                break;
+                            }
+                        }
+                    }
+                    if (primary) {
+                        if (!grouped.has(primary)) {
+                            grouped.set(primary, []);
+                        }
+                        grouped.get(primary).push(cat);
+                    } else {
+                        // This shouldn't happen, but treat as user-defined as fallback
+                        userDefined.push(cat);
+                    }
+                } else {
+                    // User-defined category
+                    userDefined.push(cat);
+                }
+            });
+
+            // Render Plaid categories grouped - initially collapsed
+            Array.from(grouped.entries()).forEach(([primary, detailedList]) => {
+                const group = document.createElement('div');
+                group.className = 'category-group visible';
+
+                const groupHeader = document.createElement('div');
+                groupHeader.className = 'category-group-header';
+                groupHeader.style.cursor = 'pointer';
+                groupHeader.style.userSelect = 'none';
+                groupHeader.style.display = 'flex';
+                groupHeader.style.alignItems = 'center';
+                groupHeader.style.gap = '8px';
+                groupHeader.style.padding = '10px 20px 6px 20px';
+                groupHeader.style.fontSize = '.75rem';
+                groupHeader.style.fontWeight = '600';
+                groupHeader.style.color = '#728078';
+                groupHeader.style.textTransform = 'uppercase';
+                groupHeader.style.letterSpacing = '0.5px';
+
+                const chevron = document.createElement('span');
+                chevron.textContent = '▶';
+                chevron.style.display = 'inline-block';
+                chevron.style.width = '14px';
+                chevron.style.transition = 'transform 0.2s ease';
+                chevron.style.flexShrink = '0';
+
+                const label = document.createElement('span');
+                label.textContent = plaidPrimaryCategories[primary] || primary.replaceAll('_', ' ');
+
+                groupHeader.append(chevron, label);
+                group.append(groupHeader);
+
+                // Container for options - initially hidden
+                const optionsContainer = document.createElement('div');
+                optionsContainer.className = 'category-group-options';
+                optionsContainer.style.display = 'none';
+                optionsContainer.style.maxHeight = '0';
+                optionsContainer.style.overflow = 'hidden';
+                optionsContainer.style.transition = 'max-height 0.2s ease';
+
+                // Add primary category option (only if there are no detailed categories)
+                if (!detailedList || detailedList.length === 0) {
+                    const primaryOption = document.createElement('div');
+                    primaryOption.className = 'category-option';
+                    if (selectedCategory === primary) {
+                        primaryOption.classList.add('selected');
+                    }
+                    primaryOption.addEventListener('click', () => {
+                        document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
+                        primaryOption.classList.add('selected');
+                        selectedCategory = primary;
+                        updateButtonStates();
+                    });
+                    primaryOption.textContent = plaidPrimaryCategories[primary] || primary.replaceAll('_', ' ');
+                    optionsContainer.append(primaryOption);
+                } else {
+                    // Add detailed categories
+                    detailedList.forEach(detailed => {
+                        const detailedOption = document.createElement('div');
+                        detailedOption.className = 'category-option category-option-detailed';
+                        if (selectedCategory === detailed) {
+                            detailedOption.classList.add('selected');
+                        }
+                        detailedOption.addEventListener('click', () => {
+                            document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
+                            detailedOption.classList.add('selected');
+                            selectedCategory = detailed;
+                            updateButtonStates();
+                        });
+                        const displayText = detailedCategoryLabels[detailed] || detailed.replaceAll('_', ' ');
+                        detailedOption.textContent = displayText;
+                        optionsContainer.append(detailedOption);
+                    });
+                }
+
+                group.append(optionsContainer);
+
+                // Add click handler for expand/collapse
+                groupHeader.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const isCollapsed = optionsContainer.style.display === 'none';
+
+                    if (isCollapsed) {
+                        // Expand
+                        optionsContainer.style.display = 'block';
+                        optionsContainer.style.maxHeight = 'none';
+                        chevron.style.transform = 'rotate(90deg)';
+                    } else {
+                        // Collapse
+                        optionsContainer.style.maxHeight = '0';
+                        optionsContainer.style.display = 'none';
+                        chevron.style.transform = 'rotate(0deg)';
+                    }
+                });
+
+                content.append(group);
+            });
+
+            // Add user-defined categories section - collapsible
+            if (userDefined.length > 0) {
+                const userGroup = document.createElement('div');
+                userGroup.className = 'category-group visible';
+
+                const userHeader = document.createElement('div');
+                userHeader.className = 'category-group-header';
+                userHeader.style.cursor = 'pointer';
+                userHeader.style.userSelect = 'none';
+                userHeader.style.display = 'flex';
+                userHeader.style.alignItems = 'center';
+                userHeader.style.gap = '8px';
+                userHeader.style.padding = '10px 20px 6px 20px';
+                userHeader.style.fontSize = '.75rem';
+                userHeader.style.fontWeight = '600';
+                userHeader.style.color = '#728078';
+                userHeader.style.textTransform = 'uppercase';
+                userHeader.style.letterSpacing = '0.5px';
+
+                const chevron = document.createElement('span');
+                chevron.textContent = '▶';
+                chevron.style.display = 'inline-block';
+                chevron.style.width = '14px';
+                chevron.style.transition = 'transform 0.2s ease';
+                chevron.style.flexShrink = '0';
+
+                const label = document.createElement('span');
+                label.textContent = 'Custom Categories';
+
+                userHeader.append(chevron, label);
+                userGroup.append(userHeader);
+
+                // Container for custom category options - initially hidden
+                const customOptionsContainer = document.createElement('div');
+                customOptionsContainer.className = 'category-group-options';
+                customOptionsContainer.style.display = 'none';
+                customOptionsContainer.style.maxHeight = '0';
+                customOptionsContainer.style.overflow = 'hidden';
+                customOptionsContainer.style.transition = 'max-height 0.2s ease';
+
+                userDefined.forEach(custom => {
+                    const customOption = document.createElement('div');
+                    customOption.className = 'category-option category-option-custom';
+                    if (selectedCategory === custom) {
+                        customOption.classList.add('selected');
+                    }
+                    customOption.addEventListener('click', () => {
+                        document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
+                        customOption.classList.add('selected');
+                        selectedCategory = custom;
+                        updateButtonStates();
+                    });
+                    customOption.textContent = custom.replaceAll('_', ' ');
+                    customOptionsContainer.append(customOption);
+                });
+
+                userGroup.append(customOptionsContainer);
+
+                // Add click handler for expand/collapse custom categories
+                userHeader.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const isCollapsed = customOptionsContainer.style.display === 'none';
+
+                    if (isCollapsed) {
+                        // Expand
+                        customOptionsContainer.style.display = 'block';
+                        customOptionsContainer.style.maxHeight = 'none';
+                        chevron.style.transform = 'rotate(90deg)';
+                    } else {
+                        // Collapse
+                        customOptionsContainer.style.maxHeight = '0';
+                        customOptionsContainer.style.display = 'none';
+                        chevron.style.transform = 'rotate(0deg)';
+                    }
+                });
+
+                content.append(userGroup);
+            }
+
+            // Update button states
+            resetBtn.disabled = !item.custom_category;
+            saveBtn.disabled = selectedCategory === currentCategory;
+
+            resetBtn.onclick = async () => {
+                await updateTransactionCategory(item, null, true, showMonthlyDetails);
+                closeCategoryPicker();
+            };
+
+            saveBtn.onclick = async () => {
+                if (selectedCategory !== currentCategory) {
+                    await updateTransactionCategory(item, selectedCategory, false, showMonthlyDetails);
+                    closeCategoryPicker();
+                }
+            };
+
+            modal.classList.remove('hidden');
+            searchInput.focus();
+        }
+
+        function closeCategoryPicker() {
+            const modal = document.getElementById('category-picker-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                // Remove Escape key handler if it exists
+                if (modal._escapeHandler) {
+                    document.removeEventListener('keydown', modal._escapeHandler);
+                    delete modal._escapeHandler;
+                }
+            }
+            currentCategoryPickerItem = null;
+        }
+
+        async function updateTransactionCategory(item, newCategory, isReset, showMonthlyDetails = false) {
+            const categoryButton = document.querySelector(
+                `button[aria-label*="${item.merchant || 'transaction'}"]`
+            );
+            if (categoryButton) {
+                categoryButton.disabled = true;
+            }
+
+            if (showMonthlyDetails) {
+                setTransactionMessage('');
+            } else {
+                setDashboardMessage('');
+            }
+
+            // Preserve transaction ID and scroll position before refresh
+            const transactionId = item.id;
+            const container = showMonthlyDetails
+                ? document.getElementById('monthly-transactions')
+                : document.getElementById('recent-transactions');
+            const scrollTop = container?.parentElement?.scrollTop ?? 0;
+
+            try {
+                const itemQuery = new URLSearchParams({
+                    item_id: item.item_id
+                });
+                if (Number.isInteger(item.category_revision)) {
+                    itemQuery.set('expected_revision', item.category_revision);
+                    itemQuery.set('operation_id', crypto.randomUUID());
+                }
+
+                await fetchJson(
+                    `/transactions/${encodeURIComponent(item.id)}/category?${itemQuery}`,
+                    isReset
+                        ? { method: 'DELETE' }
+                        : {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ category: newCategory })
+                        }
+                );
+
+                await Promise.all([
+                    loadDashboard(),
+                    loadRecentTransactions(),
+                    showMonthlyDetails
+                        ? loadMonthlyTransactions()
+                        : Promise.resolve()
+                ]);
+
+                // After refresh, restore transaction position
+                restoreTransactionPosition(transactionId, showMonthlyDetails, scrollTop);
+
+                const message = isReset
+                    ? 'Transaction category reset to Plaid.'
+                    : 'Transaction category updated.';
+                if (showMonthlyDetails) {
+                    setTransactionMessage(message);
+                } else {
+                    setDashboardMessage(message);
+                }
+            } catch (error) {
+                if (showMonthlyDetails) {
+                    await loadMonthlyTransactions();
+                    setTransactionMessage(error.message, true);
+                } else {
+                    setDashboardMessage(error.message, true);
+                    await loadRecentTransactions();
+                }
+            } finally {
+                if (categoryButton) {
+                    categoryButton.disabled = false;
+                }
+            }
+        }
+
+        // Transaction type picker modal management
+        let currentTypePickerItem = null;
+        let typePickerModal = null;
+        const ALLOWED_TRANSACTION_TYPES = ['Expense', 'Income', 'Transfer', 'Payment', 'Refund'];
+
+        function createTypePickerModal() {
+            if (typePickerModal) return typePickerModal;
+
+            const modal = document.createElement('div');
+            modal.className = 'type-selector-modal hidden';
+            modal.id = 'type-picker-modal';
+
+            const picker = document.createElement('div');
+            picker.className = 'type-picker';
+
+            const header = document.createElement('div');
+            header.className = 'type-picker-header';
+            const title = document.createElement('h3');
+            title.textContent = 'Select Transaction Type';
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.textContent = '✕';
+            closeBtn.style.padding = '0';
+            closeBtn.style.width = '24px';
+            closeBtn.style.height = '24px';
+            closeBtn.style.border = 'none';
+            closeBtn.style.background = 'none';
+            closeBtn.style.cursor = 'pointer';
+            closeBtn.style.fontSize = '1.2rem';
+            closeBtn.style.color = '#666';
+            closeBtn.setAttribute('aria-label', 'Close');
+            closeBtn.addEventListener('click', closeTypePicker);
+            header.append(title, closeBtn);
+
+            const content = document.createElement('div');
+            content.className = 'type-picker-content';
+            content.id = 'type-picker-content';
+
+            const footer = document.createElement('div');
+            footer.className = 'type-picker-footer';
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'reset-button';
+            resetBtn.textContent = 'Reset';
+            resetBtn.id = 'type-reset-button';
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'save-button';
+            saveBtn.textContent = 'Save';
+            saveBtn.id = 'type-save-button';
+            footer.append(resetBtn, saveBtn);
+
+            picker.append(header, content, footer);
+            modal.append(picker);
+            document.body.append(modal);
+
+            // Add Escape key handler
+            const escapeHandler = (e) => {
+                if (e.key === 'Escape') {
+                    closeTypePicker();
+                }
+            };
+            modal._escapeHandler = escapeHandler;
+
+            typePickerModal = modal;
+            return modal;
+        }
+
+        function showTypePicker(item, currentType, showMonthlyDetails = false) {
+            currentTypePickerItem = item;
+            const modal = createTypePickerModal();
+            const content = document.getElementById('type-picker-content');
+            const saveBtn = document.getElementById('type-save-button');
+            const resetBtn = document.getElementById('type-reset-button');
+
+            content.replaceChildren();
+            let selectedType = currentType;
+
+            ALLOWED_TRANSACTION_TYPES.forEach(typeOption => {
+                const option = document.createElement('div');
+                option.className = 'type-option';
+                if (selectedType === typeOption.toLowerCase() || selectedType === typeOption) {
+                    option.classList.add('selected');
+                }
+                option.addEventListener('click', () => {
+                    document.querySelectorAll('.type-option').forEach(o => o.classList.remove('selected'));
+                    option.classList.add('selected');
+                    selectedType = typeOption.toLowerCase();
+                    updateTypeButtonStates();
+                });
+                option.textContent = typeOption;
+                content.append(option);
+            });
+
+            function updateTypeButtonStates() {
+                resetBtn.disabled = !item.custom_type;
+                saveBtn.disabled = selectedType === (currentType ? currentType.toLowerCase() : currentType);
+            }
+
+            updateTypeButtonStates();
+
+            resetBtn.onclick = async () => {
+                await updateTransactionType(item, null, true, showMonthlyDetails);
+                closeTypePicker();
+            };
+
+            saveBtn.onclick = async () => {
+                if (selectedType !== (currentType ? currentType.toLowerCase() : currentType)) {
+                    // Capitalize first letter for API
+                    const capitalizedType = selectedType.charAt(0).toUpperCase() + selectedType.slice(1);
+                    await updateTransactionType(item, capitalizedType, false, showMonthlyDetails);
+                    closeTypePicker();
+                }
+            };
+
+            modal.classList.remove('hidden');
+            if (modal._escapeHandler) {
+                document.addEventListener('keydown', modal._escapeHandler);
+            }
+        }
+
+        function closeTypePicker() {
+            const modal = document.getElementById('type-picker-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                if (modal._escapeHandler) {
+                    document.removeEventListener('keydown', modal._escapeHandler);
+                    delete modal._escapeHandler;
+                }
+            }
+            currentTypePickerItem = null;
+        }
+
+        async function updateTransactionType(item, newType, isReset, showMonthlyDetails = false) {
+            const typeButton = document.querySelector(
+                `button[aria-label*="type for ${item.merchant || 'transaction'}"]`
+            );
+            if (typeButton) {
+                typeButton.disabled = true;
+            }
+
+            if (showMonthlyDetails) {
+                setTransactionMessage('');
+            } else {
+                setDashboardMessage('');
+            }
+
+            // Preserve transaction ID and scroll position before refresh
+            const transactionId = item.id;
+            const container = showMonthlyDetails
+                ? document.getElementById('monthly-transactions')
+                : document.getElementById('recent-transactions');
+            const scrollTop = container?.parentElement?.scrollTop ?? 0;
+
+            try {
+                const itemQuery = new URLSearchParams({
+                    item_id: item.item_id
+                });
+
+                await fetchJson(
+                    `/transactions/${encodeURIComponent(item.id)}/type?${itemQuery}`,
+                    isReset
+                        ? { method: 'DELETE' }
+                        : {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ type: newType })
+                        }
+                );
+
+                await Promise.all([
+                    loadDashboard(),
+                    loadRecentTransactions(),
+                    showMonthlyDetails
+                        ? loadMonthlyTransactions()
+                        : Promise.resolve()
+                ]);
+
+                // After refresh, restore transaction position
+                restoreTransactionPosition(transactionId, showMonthlyDetails, scrollTop);
+
+                const message = isReset
+                    ? 'Transaction type reset to auto-detected.'
+                    : 'Transaction type updated.';
+                if (showMonthlyDetails) {
+                    setTransactionMessage(message);
+                } else {
+                    setDashboardMessage(message);
+                }
+            } catch (error) {
+                if (showMonthlyDetails) {
+                    await loadMonthlyTransactions();
+                    setTransactionMessage(error.message, true);
+                } else {
+                    setDashboardMessage(error.message, true);
+                    await loadRecentTransactions();
+                }
+            } finally {
+                if (typeButton) {
+                    typeButton.disabled = false;
+                }
+            }
         }
 
         function formatTransactionDate(date) {
@@ -2444,7 +3739,7 @@
             container.append(loading);
 
             try {
-                const [data, categories] = await Promise.all([
+                const [data, categoriesData] = await Promise.all([
                     fetchJson(
                         `/monthly-transactions?${
                             new URLSearchParams({ month: requestedMonth })
@@ -2455,10 +3750,17 @@
                 if (requestVersion !== transactionsRequestVersion) {
                     return;
                 }
-                if (!Array.isArray(data) || !Array.isArray(categories)) {
+                if (!Array.isArray(data)) {
                     throw new Error('The transaction response was invalid.');
                 }
-                transactionCategories = categories;
+                // Handle both new object format and legacy array format
+                if (Array.isArray(categoriesData)) {
+                    transactionCategories = categoriesData;
+                    detailedCategoriesByPrimary = {};
+                } else if (categoriesData && typeof categoriesData === 'object') {
+                    transactionCategories = categoriesData.categories || [];
+                    detailedCategoriesByPrimary = categoriesData.detailedByPrimary || {};
+                }
                 renderMonthlyTransactionGroups(data);
             } catch (error) {
                 if (requestVersion !== transactionsRequestVersion) {
@@ -2476,11 +3778,18 @@
             const container = document.getElementById('recent-transactions');
 
             try {
-                const [data, categories] = await Promise.all([
+                const [data, categoriesData] = await Promise.all([
                     fetchJson('/recent-transactions'),
                     fetchJson('/transaction-categories')
                 ]);
-                transactionCategories = categories;
+                // Handle both new object format and legacy array format
+                if (Array.isArray(categoriesData)) {
+                    transactionCategories = categoriesData;
+                    detailedCategoriesByPrimary = {};
+                } else if (categoriesData && typeof categoriesData === 'object') {
+                    transactionCategories = categoriesData.categories || [];
+                    detailedCategoriesByPrimary = categoriesData.detailedByPrimary || {};
+                }
                 renderTransactionRows(
                     container,
                     data,

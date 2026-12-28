@@ -92,6 +92,20 @@ def _active_transaction_filter():
     """
 
 
+def _effective_category(custom_category, plaid_detailed, plaid_primary, fallback):
+    """
+    Determine the displayed category for a transaction.
+    Priority: custom_category > plaid_detailed_category > plaid_primary_category > fallback
+    """
+    if custom_category:
+        return custom_category
+    if plaid_detailed:
+        return plaid_detailed
+    if plaid_primary:
+        return plaid_primary
+    return fallback
+
+
 def _begin_dashboard_read(conn, environment, write=False):
     if PLAID_SYNC_TOMBSTONES_ENABLED or PLAID_SYNC_REVISIONS_ENABLED:
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -118,6 +132,9 @@ def _create_transactions_table(cursor, table_name="transactions"):
             currency_code TEXT,
             category TEXT,
             custom_category TEXT,
+            custom_type TEXT,
+            plaid_primary_category TEXT,
+            plaid_detailed_category TEXT,
             excluded_from_dashboard INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (environment, item_id, id)
         )
@@ -167,6 +184,11 @@ def _migrate_transactions_table(cursor):
         if "custom_category" in column_names
         else "NULL"
     )
+    custom_type_expression = (
+        "custom_type"
+        if "custom_type" in column_names
+        else "NULL"
+    )
     excluded_expression = (
         "excluded_from_dashboard"
         if "excluded_from_dashboard" in column_names
@@ -190,6 +212,7 @@ def _migrate_transactions_table(cursor):
             currency_code,
             category,
             custom_category,
+            custom_type,
             excluded_from_dashboard
         )
         SELECT
@@ -202,6 +225,7 @@ def _migrate_transactions_table(cursor):
             {currency_expression},
             category,
             {custom_category_expression},
+            {custom_type_expression},
             {excluded_expression}
         FROM transactions
         """
@@ -225,6 +249,10 @@ def create_tables():
             cursor.execute(
                 "ALTER TABLE transactions ADD COLUMN custom_category TEXT"
             )
+        if "custom_type" not in transaction_columns:
+            cursor.execute(
+                "ALTER TABLE transactions ADD COLUMN custom_type TEXT"
+            )
         if "excluded_from_dashboard" not in transaction_columns:
             cursor.execute(
                 "ALTER TABLE transactions ADD COLUMN "
@@ -233,6 +261,14 @@ def create_tables():
         if "currency_code" not in transaction_columns:
             cursor.execute(
                 "ALTER TABLE transactions ADD COLUMN currency_code TEXT"
+            )
+        if "plaid_primary_category" not in transaction_columns:
+            cursor.execute(
+                "ALTER TABLE transactions ADD COLUMN plaid_primary_category TEXT"
+            )
+        if "plaid_detailed_category" not in transaction_columns:
+            cursor.execute(
+                "ALTER TABLE transactions ADD COLUMN plaid_detailed_category TEXT"
             )
         cursor.execute(
             """
@@ -316,7 +352,8 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
         if month:
             cursor.execute(
                 f"""
-                SELECT amount, category, custom_category
+                SELECT amount, category, custom_category, custom_type,
+                       plaid_primary_category, plaid_detailed_category
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
@@ -329,7 +366,8 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
         else:
             cursor.execute(
                 f"""
-                SELECT amount, category, custom_category
+                SELECT amount, category, custom_category, custom_type,
+                       plaid_primary_category, plaid_detailed_category
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
@@ -338,7 +376,14 @@ def get_dashboard_transactions(month=None, environment="sandbox"):
                 """,
                 (environment,),
             )
-        return _finish_dashboard_read(conn, environment, cursor.fetchall())
+        rows = cursor.fetchall()
+        result = []
+        for row in rows:
+            amount, category, custom_category, custom_type, plaid_primary, plaid_detailed = row
+            # Return tuple in original format: (amount, category, custom_category, custom_type)
+            # Include Plaid categories at the end for effective category computation
+            result.append((amount, category, custom_category, custom_type, plaid_primary, plaid_detailed))
+        return _finish_dashboard_read(conn, environment, result)
     finally:
         conn.close()
 
@@ -357,7 +402,9 @@ def get_recent_transactions(environment="sandbox"):
                 amount,
                 transaction_date,
                 category,
-                custom_category
+                custom_category,
+                plaid_primary_category,
+                plaid_detailed_category
             FROM transactions
             WHERE environment = ?
               AND excluded_from_dashboard = 0
@@ -410,6 +457,9 @@ def get_monthly_transactions(month, environment="sandbox"):
                 transactions.transaction_date,
                 transactions.category,
                 transactions.custom_category,
+                transactions.plaid_primary_category,
+                transactions.plaid_detailed_category,
+                transactions.custom_type,
                 {account_fields}
             FROM transactions
             {account_join}
@@ -440,6 +490,8 @@ def get_monthly_transaction_context(month, environment="sandbox"):
                     transactions.transaction_date,
                     transactions.category,
                     transactions.custom_category,
+                    transactions.plaid_primary_category,
+                    transactions.plaid_detailed_category,
                     transactions.currency_code,
                     sync_state.pending,
                     sync_state.plaid_account_id,
@@ -475,6 +527,8 @@ def get_monthly_transaction_context(month, environment="sandbox"):
                     transaction_date,
                     category,
                     custom_category,
+                    plaid_primary_category,
+                    plaid_detailed_category,
                     currency_code,
                     NULL,
                     NULL,
@@ -591,6 +645,83 @@ def reset_transaction_category(
             f"""
             UPDATE transactions
             SET custom_category = NULL
+            WHERE id = ? AND item_id = ? AND environment = ?
+              {_active_transaction_filter()}
+            """,
+            (transaction_id, item_id, environment),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def update_transaction_type(
+    transaction_id,
+    item_id,
+    transaction_type,
+    environment="sandbox",
+):
+    """
+    Update custom transaction type for a transaction.
+    Mirrors the pattern used for category overrides.
+    """
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise ReplicaStaleError("Type edits require the revision-checked remote writer.")
+    if environment not in _ENVIRONMENTS:
+        raise ValueError("Unsupported transaction environment.")
+    if not item_id:
+        raise ValueError("A Plaid Item ID is required.")
+    if not transaction_type:
+        raise ValueError("A transaction type is required.")
+
+    conn = get_connection()
+    try:
+        _begin_dashboard_read(conn, environment, write=True)
+        cursor = conn.execute(
+            f"""
+            UPDATE transactions
+            SET custom_type = ?
+            WHERE id = ? AND item_id = ? AND environment = ?
+              {_active_transaction_filter()}
+            """,
+            (transaction_type, transaction_id, item_id, environment),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def reset_transaction_type(
+    transaction_id,
+    item_id,
+    environment="sandbox",
+):
+    """
+    Reset transaction type to auto-detected (NULL custom_type).
+    Mirrors the pattern used for category overrides.
+    """
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise ReplicaStaleError("Type edits require the revision-checked remote writer.")
+    if environment not in _ENVIRONMENTS:
+        raise ValueError("Unsupported transaction environment.")
+    if not item_id:
+        raise ValueError("A Plaid Item ID is required.")
+
+    conn = get_connection()
+    try:
+        _begin_dashboard_read(conn, environment, write=True)
+        cursor = conn.execute(
+            f"""
+            UPDATE transactions
+            SET custom_type = NULL
             WHERE id = ? AND item_id = ? AND environment = ?
               {_active_transaction_filter()}
             """,

@@ -15,7 +15,9 @@ from app.database import (
     ReplicaStaleError,
     create_tables,
     reset_transaction_category,
+    reset_transaction_type,
     update_transaction_category,
+    update_transaction_type,
 )
 
 from app.dashboard_repository import (
@@ -70,7 +72,9 @@ from app.supabase_client import (
     get_supabase_active_accounts,
     upsert_supabase_account,
     reset_supabase_transaction_category,
+    reset_supabase_transaction_type,
     update_supabase_transaction_category,
+    update_supabase_transaction_type,
 )
 from app.supabase_sync_recovery import (
     apply_supabase_recovery,
@@ -96,6 +100,7 @@ logger = logging.getLogger(__name__)
 
 create_tables()
 
+# Primary Categories (official Plaid PFC v2 as of 2025-12)
 TRANSACTION_CATEGORIES = (
     "BANK_FEES",
     "ENTERTAINMENT",
@@ -105,16 +110,221 @@ TRANSACTION_CATEGORIES = (
     "GOVERNMENT_AND_NON_PROFIT",
     "HOME_IMPROVEMENT",
     "INCOME",
+    "LOAN_DISBURSEMENTS",
     "LOAN_PAYMENTS",
     "MEDICAL",
+    "OTHER",
     "PERSONAL_CARE",
     "RENT_AND_UTILITIES",
-    "TRANSPORTATION",
-    "TRAVEL",
     "TRANSFER_IN",
     "TRANSFER_OUT",
-    "Unknown",
+    "TRANSPORTATION",
+    "TRAVEL",
+    "Unknown",  # Custom category for unclassified transactions
 )
+
+# Plaid PFC v2 detailed categories grouped by primary category
+# Source: https://plaid.com/documents/pfc-taxonomy-all.csv
+PLAID_DETAILED_CATEGORIES_BY_PRIMARY = {
+    "BANK_FEES": [
+        "BANK_FEES_ATM_FEES",
+        "BANK_FEES_CASH_ADVANCE",
+        "BANK_FEES_FOREIGN_TRANSACTION_FEES",
+        "BANK_FEES_INSUFFICIENT_FUNDS",
+        "BANK_FEES_INTEREST_CHARGE",
+        "BANK_FEES_LATE_FEES",
+        "BANK_FEES_OTHER_BANK_FEES",
+        "BANK_FEES_OVERDRAFT_FEES",
+    ],
+    "ENTERTAINMENT": [
+        "ENTERTAINMENT_CASINOS_AND_GAMBLING",
+        "ENTERTAINMENT_MUSIC_AND_AUDIO",
+        "ENTERTAINMENT_OTHER_ENTERTAINMENT",
+        "ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS",
+        "ENTERTAINMENT_TV_AND_MOVIES",
+        "ENTERTAINMENT_VIDEO_GAMES",
+    ],
+    "FOOD_AND_DRINK": [
+        "FOOD_AND_DRINK_BEER_WINE_AND_LIQUOR",
+        "FOOD_AND_DRINK_COFFEE",
+        "FOOD_AND_DRINK_FAST_FOOD",
+        "FOOD_AND_DRINK_GROCERIES",
+        "FOOD_AND_DRINK_OTHER_FOOD_AND_DRINK",
+        "FOOD_AND_DRINK_RESTAURANT",
+        "FOOD_AND_DRINK_VENDING_MACHINES",
+    ],
+    "GENERAL_MERCHANDISE": [
+        "GENERAL_MERCHANDISE_BOOKSTORES_AND_NEWSSTANDS",
+        "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES",
+        "GENERAL_MERCHANDISE_CONVENIENCE_STORES",
+        "GENERAL_MERCHANDISE_DEPARTMENT_STORES",
+        "GENERAL_MERCHANDISE_DISCOUNT_STORES",
+        "GENERAL_MERCHANDISE_ELECTRONICS",
+        "GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES",
+        "GENERAL_MERCHANDISE_OFFICE_SUPPLIES",
+        "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES",
+        "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE",
+        "GENERAL_MERCHANDISE_PET_SUPPLIES",
+        "GENERAL_MERCHANDISE_SPORTING_GOODS",
+        "GENERAL_MERCHANDISE_SUPERSTORES",
+        "GENERAL_MERCHANDISE_TOBACCO_AND_VAPE",
+    ],
+    "GENERAL_SERVICES": [
+        "GENERAL_SERVICES_ACCOUNTING_AND_FINANCIAL_PLANNING",
+        "GENERAL_SERVICES_AUTOMOTIVE",
+        "GENERAL_SERVICES_CHILDCARE",
+        "GENERAL_SERVICES_CONSULTING_AND_LEGAL",
+        "GENERAL_SERVICES_EDUCATION",
+        "GENERAL_SERVICES_INSURANCE",
+        "GENERAL_SERVICES_OTHER_GENERAL_SERVICES",
+        "GENERAL_SERVICES_POSTAGE_AND_SHIPPING",
+        "GENERAL_SERVICES_STORAGE",
+    ],
+    "GOVERNMENT_AND_NON_PROFIT": [
+        "GOVERNMENT_AND_NON_PROFIT_DONATIONS",
+        "GOVERNMENT_AND_NON_PROFIT_GOVERNMENT_DEPARTMENTS_AND_AGENCIES",
+        "GOVERNMENT_AND_NON_PROFIT_OTHER_GOVERNMENT_AND_NON_PROFIT",
+        "GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT",
+    ],
+    "HOME_IMPROVEMENT": [
+        "HOME_IMPROVEMENT_FURNITURE",
+        "HOME_IMPROVEMENT_HARDWARE",
+        "HOME_IMPROVEMENT_OTHER_HOME_IMPROVEMENT",
+        "HOME_IMPROVEMENT_REPAIR_AND_MAINTENANCE",
+        "HOME_IMPROVEMENT_SECURITY",
+    ],
+    "INCOME": [
+        "INCOME_CHILD_SUPPORT",
+        "INCOME_CONTRACTOR",
+        "INCOME_DIVIDENDS",
+        "INCOME_GIG_ECONOMY",
+        "INCOME_INTEREST_EARNED",
+        "INCOME_LONG_TERM_DISABILITY",
+        "INCOME_MILITARY",
+        "INCOME_OTHER",
+        "INCOME_RENTAL",
+        "INCOME_RETIREMENT_PENSION",
+        "INCOME_SALARY",
+        "INCOME_TAX_REFUND",
+        "INCOME_UNEMPLOYMENT",
+    ],
+    "LOAN_DISBURSEMENTS": [
+        "LOAN_DISBURSEMENTS_AUTO",
+        "LOAN_DISBURSEMENTS_CASH_ADVANCES",
+        "LOAN_DISBURSEMENTS_EWA",
+        "LOAN_DISBURSEMENTS_MORTGAGE",
+        "LOAN_DISBURSEMENTS_OTHER_DISBURSEMENT",
+        "LOAN_DISBURSEMENTS_PERSONAL",
+        "LOAN_DISBURSEMENTS_STUDENT",
+    ],
+    "LOAN_PAYMENTS": [
+        "LOAN_PAYMENTS_BNPL",
+        "LOAN_PAYMENTS_CAR_PAYMENT",
+        "LOAN_PAYMENTS_CASH_ADVANCES",
+        "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+        "LOAN_PAYMENTS_EWA",
+        "LOAN_PAYMENTS_MORTGAGE_PAYMENT",
+        "LOAN_PAYMENTS_OTHER_PAYMENT",
+        "LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT",
+        "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT",
+    ],
+    "MEDICAL": [
+        "MEDICAL_DENTAL_CARE",
+        "MEDICAL_EYE_CARE",
+        "MEDICAL_NURSING_CARE",
+        "MEDICAL_OTHER_MEDICAL",
+        "MEDICAL_PHARMACIES_AND_SUPPLEMENTS",
+        "MEDICAL_PRIMARY_CARE",
+        "MEDICAL_VETERINARY_SERVICES",
+    ],
+    "OTHER": [
+        "OTHER_OTHER",
+    ],
+    "PERSONAL_CARE": [
+        "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS",
+        "PERSONAL_CARE_HAIR_AND_BEAUTY",
+        "PERSONAL_CARE_LAUNDRY_AND_DRY_CLEANING",
+        "PERSONAL_CARE_OTHER_PERSONAL_CARE",
+    ],
+    "RENT_AND_UTILITIES": [
+        "RENT_AND_UTILITIES_GAS_AND_ELECTRICITY",
+        "RENT_AND_UTILITIES_INTERNET_AND_CABLE",
+        "RENT_AND_UTILITIES_OTHER_UTILITIES",
+        "RENT_AND_UTILITIES_RENT",
+        "RENT_AND_UTILITIES_SEWAGE_AND_WASTE_MANAGEMENT",
+        "RENT_AND_UTILITIES_TELEPHONE",
+        "RENT_AND_UTILITIES_WATER",
+    ],
+    "TRANSFER_IN": [
+        "TRANSFER_IN_ACCOUNT_TRANSFER",
+        "TRANSFER_IN_DEPOSIT",
+        "TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS",
+        "TRANSFER_IN_OTHER_TRANSFER_IN",
+        "TRANSFER_IN_SAVINGS",
+        "TRANSFER_IN_TRANSFER_IN_FROM_APPS",
+        "TRANSFER_IN_WIRE",
+    ],
+    "TRANSFER_OUT": [
+        "TRANSFER_OUT_ACCOUNT_TRANSFER",
+        "TRANSFER_OUT_CRYPTO",
+        "TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS",
+        "TRANSFER_OUT_OTHER_TRANSFER_OUT",
+        "TRANSFER_OUT_SAVINGS",
+        "TRANSFER_OUT_TRANSFER_OUT_FROM_APPS",
+        "TRANSFER_OUT_WIRE",
+        "TRANSFER_OUT_WITHDRAWAL",
+    ],
+    "TRANSPORTATION": [
+        "TRANSPORTATION_BIKES_AND_SCOOTERS",
+        "TRANSPORTATION_GAS",
+        "TRANSPORTATION_OTHER_TRANSPORTATION",
+        "TRANSPORTATION_PARKING",
+        "TRANSPORTATION_PUBLIC_TRANSIT",
+        "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
+        "TRANSPORTATION_TOLLS",
+    ],
+    "TRAVEL": [
+        "TRAVEL_FLIGHTS",
+        "TRAVEL_LODGING",
+        "TRAVEL_OTHER_TRAVEL",
+        "TRAVEL_RENTAL_CARS",
+    ],
+    "Unknown": ["Unknown"],  # Custom category
+}
+
+# Build a set of all valid detailed categories for fast lookup
+_ALL_PLAID_DETAILED_CATEGORIES = set()
+for detailed_list in PLAID_DETAILED_CATEGORIES_BY_PRIMARY.values():
+    _ALL_PLAID_DETAILED_CATEGORIES.update(detailed_list)
+
+
+def _is_valid_category(category: str) -> bool:
+    """
+    Validate a category.
+
+    Accepts:
+    - Primary categories (from TRANSACTION_CATEGORIES)
+    - Plaid detailed categories (from Plaid PFC v2)
+    - User-defined hierarchical categories (format: words separated by " > ")
+    """
+    if not category or not isinstance(category, str):
+        return False
+
+    # Check if it's a primary category
+    if category in TRANSACTION_CATEGORIES:
+        return True
+
+    # Check if it's a Plaid detailed category
+    if category in _ALL_PLAID_DETAILED_CATEGORIES:
+        return True
+
+    # Check if it's a user-defined category (format: "Word > Word > Word")
+    # Must have at least one > separator and non-empty parts
+    if ">" in category:
+        parts = [part.strip() for part in category.split(">")]
+        return all(len(part) > 0 and part.isascii() for part in parts) and len(parts) >= 2
+
+    return False
 
 
 class LocalArchiveConfirmation(BaseModel):
@@ -1012,7 +1222,12 @@ def recent_transactions(
     data = []
 
     for row in results:
-        transaction_id, item_id, merchant, amount, date, plaid_category, custom_category = row[:7]
+        # Handle variable row length depending on PLAID_SYNC_REVISIONS_ENABLED
+        if PLAID_SYNC_REVISIONS_ENABLED:
+            transaction_id, item_id, merchant, amount, date, plaid_category, custom_category, plaid_primary, plaid_detailed, revision = row
+        else:
+            transaction_id, item_id, merchant, amount, date, plaid_category, custom_category, plaid_primary, plaid_detailed = row
+
         result = {
             "id": transaction_id,
             "item_id": item_id,
@@ -1022,11 +1237,13 @@ def recent_transactions(
             "plaid_category": plaid_category,
             "custom_category": custom_category,
             "category": custom_category or plaid_category,
+            "plaid_primary_category": plaid_primary,
+            "plaid_detailed_category": plaid_detailed,
         }
         if PLAID_SYNC_REVISIONS_ENABLED:
-            if len(row) != 8 or isinstance(row[7], bool) or not isinstance(row[7], int) or row[7] < 0:
+            if not isinstance(revision, int) or revision < 0:
                 raise HTTPException(status_code=503, detail="Category revision is unavailable.")
-            result["category_revision"] = row[7]
+            result["category_revision"] = revision
         data.append(result)
 
     return data
@@ -1085,7 +1302,23 @@ def monthly_transactions(
 def transaction_categories(
     user: AuthenticatedUser = Depends(get_dashboard_user),
 ):
-    return list(TRANSACTION_CATEGORIES)
+    """
+    Returns all valid category options and their grouping:
+    - Primary categories (e.g., FOOD_AND_DRINK)
+    - Plaid detailed categories (e.g., FOOD_AND_DRINK_FAST_FOOD)
+    - The mapping of detailed categories to their primary categories
+
+    User-defined hierarchical categories (e.g., "Family > Child Support")
+    are also valid but not listed here.
+    """
+    # Combine primary categories and all detailed categories
+    all_categories = set(TRANSACTION_CATEGORIES)
+    all_categories.update(_ALL_PLAID_DETAILED_CATEGORIES)
+
+    return {
+        "categories": sorted(list(all_categories)),
+        "detailedByPrimary": PLAID_DETAILED_CATEGORIES_BY_PRIMARY,
+    }
 
 
 def _revision_category_edit(user, transaction_id, item_id, category, expected_revision, operation_id):
@@ -1136,10 +1369,10 @@ async def set_transaction_category(
             detail="A category selection is required.",
         )
     category = data.get("category")
-    if category not in TRANSACTION_CATEGORIES:
+    if not _is_valid_category(category):
         raise HTTPException(
             status_code=422,
-            detail="Select a category from the predefined list.",
+            detail="Select a valid category: a primary category, Plaid detailed category, or user-defined category (format: 'Word > Word').",
         )
 
     if PLAID_SYNC_REVISIONS_ENABLED:
@@ -1254,6 +1487,152 @@ def reset_transaction_category_override(
         "transaction_id": transaction_id,
         "category": None,
         "custom_category": None,
+    }
+
+
+@app.patch("/transactions/{transaction_id}/type")
+async def set_transaction_type(
+    transaction_id: str,
+    request: Request,
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+    expected_revision: Optional[int] = None,
+    operation_id: Optional[UUID] = None,
+):
+    """
+    Override the auto-detected transaction type.
+    Allowed types: Expense, Income, Transfer, Payment, Refund
+    """
+    try:
+        data = await request.json()
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="A transaction type selection is required.",
+        ) from error
+
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="A transaction type selection is required.",
+        )
+
+    transaction_type = data.get("type")
+    allowed_types = ["Expense", "Income", "Transfer", "Payment", "Refund"]
+    if transaction_type not in allowed_types:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Select a type from: {', '.join(allowed_types)}",
+        )
+
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Transaction type edits are not yet supported with revision checking.",
+        )
+
+    if DASHBOARD_DATA_SOURCE == "sqlite":
+        if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+            raise HTTPException(
+                status_code=503,
+                detail="The dashboard environment is not supported.",
+            )
+        try:
+            updated = update_transaction_type(
+                transaction_id,
+                item_id,
+                transaction_type,
+                environment=DASHBOARD_PLAID_ENV,
+            )
+        except ReplicaStaleError as error:
+            raise HTTPException(
+                status_code=503, detail="SQLite replication requires recovery."
+            ) from error
+    elif DASHBOARD_DATA_SOURCE == "supabase":
+        try:
+            updated = update_supabase_transaction_type(
+                user.user_id,
+                user.access_token,
+                transaction_id,
+                item_id,
+                transaction_type,
+            )
+        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail="The transaction type could not be updated.",
+            ) from error
+    else:
+        raise HTTPException(
+            status_code=503,
+            detail="DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'.",
+        )
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    return {
+        "transaction_id": transaction_id,
+        "type": transaction_type,
+        "custom_type": transaction_type,
+    }
+
+
+@app.delete("/transactions/{transaction_id}/type")
+def reset_transaction_type_override(
+    transaction_id: str,
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_dashboard_user),
+):
+    """
+    Reset transaction type to auto-detected.
+    """
+    if PLAID_SYNC_REVISIONS_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Transaction type edits are not yet supported with revision checking.",
+        )
+
+    if DASHBOARD_DATA_SOURCE == "sqlite":
+        if DASHBOARD_PLAID_ENV not in {"sandbox", "development", "production"}:
+            raise HTTPException(
+                status_code=503,
+                detail="The dashboard environment is not supported.",
+            )
+        try:
+            updated = reset_transaction_type(
+                transaction_id,
+                item_id,
+                environment=DASHBOARD_PLAID_ENV,
+            )
+        except ReplicaStaleError as error:
+            raise HTTPException(
+                status_code=503, detail="SQLite replication requires recovery."
+            ) from error
+    elif DASHBOARD_DATA_SOURCE == "supabase":
+        try:
+            updated = reset_supabase_transaction_type(
+                user.user_id,
+                user.access_token,
+                transaction_id,
+                item_id,
+            )
+        except (SupabaseNotConfiguredError, SupabaseWriteError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail="The transaction type could not be reset.",
+            ) from error
+    else:
+        raise HTTPException(
+            status_code=503,
+            detail="DASHBOARD_DATA_SOURCE must be 'supabase' or 'sqlite'.",
+        )
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    return {
+        "transaction_id": transaction_id,
+        "type": None,
+        "custom_type": None,
     }
 
 

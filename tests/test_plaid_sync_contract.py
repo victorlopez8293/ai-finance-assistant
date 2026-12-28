@@ -26,7 +26,7 @@ def transaction(transaction_id, amount=10, pending=False, **extra):
         "merchant_name": "Synthetic merchant",
         "amount": amount,
         "date": "2026-12-01",
-        "personal_finance_category": {"primary": "FOOD_AND_DRINK"},
+        "personal_finance_category": {"primary": "FOOD_AND_DRINK", "detailed": None},
         "pending": pending,
         **extra,
     }

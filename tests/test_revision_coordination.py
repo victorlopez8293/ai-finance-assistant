@@ -90,7 +90,7 @@ class RevisionSQLiteTests(unittest.TestCase):
             self.db.get_dashboard_transactions()
         self.replication.reconcile_sqlite(self.user, "sandbox")
         self.assertEqual(self.category(), "TRAVEL")
-        self.assertEqual(self.db.get_dashboard_transactions(), [(10.0, "FOOD_AND_DRINK", "TRAVEL")])
+        self.assertEqual(self.db.get_dashboard_transactions(), [(10.0, "FOOD_AND_DRINK", "TRAVEL", None, None, None)])
 
     def test_independent_local_and_remote_edits_fail_closed(self):
         with closing(self.db.get_connection()) as conn, conn:
@@ -419,7 +419,7 @@ class RevisionPostgresTests(unittest.TestCase):
             with self.assertRaises(database.ReplicaStaleError):
                 database.get_dashboard_transactions()
             replication.reconcile_sqlite(user, "sandbox")
-            self.assertEqual(database.get_dashboard_transactions(), [(12.5, "FOOD_AND_DRINK", "TRAVEL")])
+            self.assertEqual(database.get_dashboard_transactions(), [(12.5, "FOOD_AND_DRINK", "TRAVEL", None)])
 
 
 if __name__ == "__main__":

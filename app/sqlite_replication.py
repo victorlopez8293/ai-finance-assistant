@@ -449,18 +449,22 @@ def reconcile_sqlite(user, environment):
             conn.execute("""
                 INSERT INTO transactions
                     (environment, item_id, id, merchant, amount, transaction_date,
-                     currency_code, category, custom_category, excluded_from_dashboard)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     currency_code, category, custom_category, excluded_from_dashboard,
+                     plaid_primary_category, plaid_detailed_category)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (environment, item_id, id) DO UPDATE SET
                     merchant = excluded.merchant, amount = excluded.amount,
                     transaction_date = excluded.transaction_date,
                     currency_code = excluded.currency_code,
-                    category = excluded.category
+                    category = excluded.category,
+                    plaid_primary_category = excluded.plaid_primary_category,
+                    plaid_detailed_category = excluded.plaid_detailed_category
             """, (
                 environment, item_id, transaction_id, row["merchant"], row["amount"],
                 row["date"], row.get("transaction_currency_code"),
                 row["category"], row["custom_category"],
                 int(row["excluded_from_dashboard"]),
+                row.get("plaid_primary_category"), row.get("plaid_detailed_category"),
             ))
             conn.execute("""
                 INSERT INTO sync_transaction_state
@@ -565,16 +569,22 @@ def _apply_committed(batch_id, user_id):
                 if not existing and kind == "added":
                     inserted.add(transaction_id)
                 category = (entry.get("personal_finance_category") or {}).get("primary") or "Unknown"
+                detailed_category = (entry.get("personal_finance_category") or {}).get("detailed")
                 conn.execute("""
                     INSERT INTO transactions
-                        (id, item_id, environment, merchant, amount, transaction_date, category)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                        (id, item_id, environment, merchant, amount, transaction_date, category,
+                         plaid_primary_category, plaid_detailed_category)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (environment, item_id, id) DO UPDATE SET
                         merchant = excluded.merchant, amount = excluded.amount,
-                        transaction_date = excluded.transaction_date, category = excluded.category
+                        transaction_date = excluded.transaction_date, category = excluded.category,
+                        plaid_primary_category = excluded.plaid_primary_category,
+                        plaid_detailed_category = excluded.plaid_detailed_category
                 """, (
                     transaction_id, item_id, environment, entry.get("merchant_name"),
                     entry["amount"], entry["date"], category,
+                    (entry.get("personal_finance_category") or {}).get("primary"),
+                    detailed_category,
                 ))
                 conn.execute("""
                     INSERT INTO sync_transaction_state

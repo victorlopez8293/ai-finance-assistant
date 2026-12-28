@@ -143,7 +143,7 @@ class SQLiteReplicationTests(unittest.TestCase):
         self.replication.reconcile_sqlite(self.user, "sandbox")
 
         context = self.db.get_monthly_transaction_context("2026-12")
-        self.assertEqual(context[0][6:], (
+        self.assertEqual(context[0][8:], (
             "USD", 0, "synthetic-account", "account-row-1",
             "credit", "credit card", "USD",
         ))
@@ -154,7 +154,7 @@ class SQLiteReplicationTests(unittest.TestCase):
         self.replication.reconcile_sqlite(self.user, "sandbox")
         self.assertEqual(
             self.db.get_dashboard_transactions(),
-            [(12.5, "FOOD_AND_DRINK", "TRAVEL")],
+            [(12.5, "FOOD_AND_DRINK", "TRAVEL", None, None, None)],
         )
 
         before = self.db.get_monthly_transaction_context("2026-12")
@@ -203,7 +203,7 @@ class SQLiteReplicationTests(unittest.TestCase):
         self.remote.side_effect = None
         self.sync(changes, batch_id)
         self.assertEqual(self.state(batch_id), "applied")
-        self.assertEqual(self.db.get_dashboard_transactions(), [(12.5, "FOOD_AND_DRINK", None)])
+        self.assertEqual(self.db.get_dashboard_transactions(), [(12.5, "FOOD_AND_DRINK", None, None, None, None)])
         self.assertEqual(self.remote.call_count, 2)
 
     def test_replication_failure_retries_confirmed_batch_without_remote_replay(self):
@@ -275,7 +275,7 @@ class SQLiteReplicationTests(unittest.TestCase):
                 "user_id": USER_ID, "environment": "sandbox", "transactions": [remote]
             }
             self.replication.reconcile_sqlite(self.user, "sandbox")
-            self.assertEqual(self.db.get_dashboard_transactions(), [(9, "FOOD_AND_DRINK", "TRAVEL")])
+            self.assertEqual(self.db.get_dashboard_transactions(), [(9.0, "FOOD_AND_DRINK", "TRAVEL", None, None, None)])
             self.assertTrue(self.db.reset_transaction_category("remote", ITEM_ID))
             with self.assertRaises(self.replication.ReplicationError):
                 self.replication.reconcile_sqlite(self.user, "sandbox")
@@ -389,7 +389,7 @@ class SQLiteReplicationTests(unittest.TestCase):
             removed=["pending"], cursor="two",
         ))
         self.assertEqual(self.db.get_dashboard_transactions(), [
-            (12.5, "FOOD_AND_DRINK", "TRAVEL")
+            (12.5, "FOOD_AND_DRINK", "TRAVEL", None, None, None)
         ])
         self.assertEqual(self.db.get_transactions_by_category("TRAVEL"), [
             ("Synthetic merchant", 12.5, "2026-12-01")
@@ -408,7 +408,7 @@ class SQLiteReplicationTests(unittest.TestCase):
             added=[transaction("posted", pending_transaction_id="pending")],
             removed=["pending"], cursor="next",
         ))
-        self.assertEqual(self.db.get_dashboard_transactions(), [(12.5, "FOOD_AND_DRINK", None)])
+        self.assertEqual(self.db.get_dashboard_transactions(), [(12.5, "FOOD_AND_DRINK", None, None, None, None)])
 
     def test_unknown_pending_account_requires_recovery_without_losing_override(self):
         self.db.save_transaction("pending", "Old", 3, "2026-11-01", "TRAVEL", item_id=ITEM_ID)

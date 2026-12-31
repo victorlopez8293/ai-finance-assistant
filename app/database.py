@@ -561,31 +561,48 @@ def get_transactions_by_category(
         if month:
             cursor.execute(
                 f"""
-                SELECT merchant, amount, transaction_date
+                SELECT merchant, amount, transaction_date, category, custom_category, custom_type
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
                   {_active_transaction_filter()}
-                  AND COALESCE(NULLIF(custom_category, ''), category) = ?
                   AND substr(transaction_date, 1, 7) = ?
                 ORDER BY transaction_date DESC
                 """,
-                (environment, category, month),
+                (environment, month),
             )
         else:
             cursor.execute(
                 f"""
-                SELECT merchant, amount, transaction_date
+                SELECT merchant, amount, transaction_date, category, custom_category, custom_type
                 FROM transactions
                 WHERE environment = ?
                   AND excluded_from_dashboard = 0
                   {_active_transaction_filter()}
-                  AND COALESCE(NULLIF(custom_category, ''), category) = ?
                 ORDER BY transaction_date DESC
                 """,
-                (environment, category),
+                (environment,),
             )
-        return _finish_dashboard_read(conn, environment, cursor.fetchall())
+        rows = cursor.fetchall()
+        # Filter by grouping category in Python
+        # Note: This requires dashboard_repository._transaction_matches_grouping_category
+        # Import is deferred to avoid circular dependency
+        result = []
+        for row in rows:
+            merchant, amount, date, plaid_category, custom_category, custom_type = row
+            # Build row dict for grouping logic and type filtering
+            row_dict = {
+                "category": plaid_category,
+                "custom_category": custom_category,
+                "custom_type": custom_type,
+                "amount": amount,
+            }
+            # Import here to avoid circular imports
+            # This function uses the same grouping logic as the Supabase version
+            from app.dashboard_repository import _transaction_matches_grouping_category, _get_effective_type
+            if _transaction_matches_grouping_category(row_dict, category) and _get_effective_type(row_dict) not in {"payment", "transfer"}:
+                result.append((merchant, amount, date))
+        return _finish_dashboard_read(conn, environment, result)
     finally:
         conn.close()
 

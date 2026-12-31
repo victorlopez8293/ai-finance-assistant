@@ -298,6 +298,109 @@ for detailed_list in PLAID_DETAILED_CATEGORIES_BY_PRIMARY.values():
     _ALL_PLAID_DETAILED_CATEGORIES.update(detailed_list)
 
 
+# 12 OlliDash predefined category groups with 73 categories
+PREDEFINED_CUSTOM_CATEGORIES = {
+    "Housing & Home": [
+        "Rent / Mortgage",
+        "Utilities",
+        "Internet / Phone",
+        "Home Maintenance & Repairs",
+        "Furniture / Appliances",
+        "Household Supplies",
+    ],
+    "Food & Drink": [
+        "Groceries",
+        "Dining Out",
+        "Fast Food",
+        "Coffee Shops",
+    ],
+    "Transportation": [
+        "Gasoline / Fuel",
+        "Public Transit",
+        "Rideshare",
+        "Car Insurance",
+        "Car Repairs & Maintenance",
+        "Oil Changes",
+        "Parking & Tolls",
+        "Vehicle Registration",
+    ],
+    "Health & Wellness": [
+        "Healthcare / Doctor Visits",
+        "Prescriptions",
+        "Dental",
+        "Vision",
+        "Fitness / Gym",
+        "Personal Care",
+        "Health Supplements",
+    ],
+    "Financial": [
+        "Debt Payments",
+        "Insurance",
+        "Taxes & Government Fees",
+        "Bank Fees",
+        "Investment Contributions",
+        "Retirement Contributions",
+    ],
+    "Lifestyle & Entertainment": [
+        "Subscriptions & Memberships",
+        "Entertainment",
+        "Clothing",
+        "Streaming Services",
+        "Hobbies & Interests",
+        "Sports Equipment",
+        "Photography",
+    ],
+    "Education & Work": [
+        "Courses / Training",
+        "Books",
+        "Work-related Tools",
+        "Office & Equipment",
+        "School Supplies",
+        "Conferences & Events",
+    ],
+    "Family & Pets": [
+        "Family Expenses",
+        "Child Support",
+        "Childcare",
+        "Family Activities",
+        "Baby Supplies",
+        "Allowances",
+        "Pets / Pet Supplies",
+    ],
+    "Gifts & Celebrations": [
+        "Gifts & Celebrations",
+        "Birthday Gifts",
+        "Donations",
+    ],
+    "Travel": [
+        "Travel & Vacation",
+        "Flights",
+        "Hotels / Lodging",
+        "Car Rentals",
+    ],
+    "Savings Goals": [
+        "Emergency Fund",
+        "Vacation Fund",
+        "New Car Fund",
+        "House Down Payment",
+        "Retirement Savings",
+        "Other Savings Goals",
+    ],
+    "Income": [
+        "Salary / Wages",
+        "Rental Income",
+        "Business / Contractor Income",
+        "Interest Earned",
+        "Dividends",
+        "Retirement / Pension",
+        "Government Benefits",
+        "Tax Refunds",
+        "Other Income",
+    ],
+}
+
+
+
 def _is_valid_category(category: str) -> bool:
     """
     Validate a category.
@@ -1307,6 +1410,7 @@ def transaction_categories(
     - Primary categories (e.g., FOOD_AND_DRINK)
     - Plaid detailed categories (e.g., FOOD_AND_DRINK_FAST_FOOD)
     - The mapping of detailed categories to their primary categories
+    - Predefined OlliDash custom categories organized by group
 
     User-defined hierarchical categories (e.g., "Family > Child Support")
     are also valid but not listed here.
@@ -1318,6 +1422,7 @@ def transaction_categories(
     return {
         "categories": sorted(list(all_categories)),
         "detailedByPrimary": PLAID_DETAILED_CATEGORIES_BY_PRIMARY,
+        "customCategoriesByGroup": PREDEFINED_CUSTOM_CATEGORIES,
     }
 
 

@@ -156,12 +156,12 @@ class SupabaseTombstoneTests(unittest.TestCase):
         summary = self.repository.get_supabase_dashboard_data(USER_ID, "synthetic")
         self.assertEqual(summary["expenses"], 10)
         self.assertEqual(summary["categories"], [{
-            "category": "TRAVEL",
-            "income": 0,
-            "expenses": 10,
-            "refunds": 0,
-            "net": 10,
-            "net_cash_flow": -10,
+            "category": "Travel",
+            "income": 0.0,
+            "expenses": 10.0,
+            "refunds": 0.0,
+            "net": 10.0,
+            "net_cash_flow": -10.0,
         }])
         self.assertEqual(
             self.repository.get_supabase_transactions_by_category(

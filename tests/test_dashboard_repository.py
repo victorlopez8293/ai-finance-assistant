@@ -404,7 +404,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                         "net_cash_flow": -20.0,
                     },
                     {
-                        "category": "TRAVEL",
+                        "category": "Travel",
                         "income": 0.0,
                         "expenses": 5.0,
                         "refunds": 0.0,
@@ -481,7 +481,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "net_cash_flow": 235.0,
                 "categories": [
                     {
-                        "category": "FOOD_AND_DRINK",
+                        "category": "Food & Drink",
                         "income": 0.0,
                         "expenses": 20.0,
                         "refunds": 5.0,
@@ -489,7 +489,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                         "net_cash_flow": -15.0,
                     },
                     {
-                        "category": "INCOME",
+                        "category": "Income",
                         "income": 250.0,
                         "expenses": 0.0,
                         "refunds": 0.0,
@@ -531,7 +531,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "net_cash_flow": 235.0,
                 "categories": [
                     {
-                        "category": "FOOD_AND_DRINK",
+                        "category": "Food & Drink",
                         "income": 0.0,
                         "expenses": 20.0,
                         "refunds": 5.0,
@@ -539,7 +539,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                         "net_cash_flow": -15.0,
                     },
                     {
-                        "category": "INCOME",
+                        "category": "Income",
                         "income": 250.0,
                         "expenses": 0.0,
                         "refunds": 0.0,
@@ -668,7 +668,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                 "net_cash_flow": -20.0,
                 "categories": [
                     {
-                        "category": "FOOD_AND_DRINK",
+                        "category": "Food & Drink",
                         "income": 0.0,
                         "expenses": 7.66,
                         "refunds": 0.0,
@@ -676,7 +676,7 @@ class DashboardRepositoryTests(unittest.TestCase):
                         "net_cash_flow": -7.66,
                     },
                     {
-                        "category": "TRAVEL",
+                        "category": "Travel",
                         "income": 0.0,
                         "expenses": 12.34,
                         "refunds": 0.0,
@@ -1660,21 +1660,21 @@ class DashboardRepositoryTests(unittest.TestCase):
         # Verify effective categories are used in the category breakdown
         categories = {c["category"]: c for c in result["categories"]}
 
-        # Category 1: User override
-        self.assertIn("Family > Child Support", categories)
-        self.assertEqual(categories["Family > Child Support"]["expenses"], 100.0)
+        # Category 1: User override grouped under Family
+        self.assertIn("Family", categories)
+        self.assertEqual(categories["Family"]["expenses"], 100.0)
 
-        # Category 2: Plaid detailed category
-        self.assertIn("GENERAL_MERCHANDISE_ELECTRONICS", categories)
-        self.assertEqual(categories["GENERAL_MERCHANDISE_ELECTRONICS"]["expenses"], 50.0)
+        # Category 2: Plaid detailed category grouped under Lifestyle & Entertainment
+        self.assertIn("Lifestyle & Entertainment", categories)
+        self.assertEqual(categories["Lifestyle & Entertainment"]["expenses"], 50.0)
 
-        # Category 3: Plaid primary category
-        self.assertIn("TRAVEL", categories)
-        self.assertEqual(categories["TRAVEL"]["expenses"], 25.0)
+        # Category 3: Plaid primary category mapped to Travel
+        self.assertIn("Travel", categories)
+        self.assertEqual(categories["Travel"]["expenses"], 25.0)
 
-        # Category 4: Fallback
-        self.assertIn("FOOD_AND_DRINK", categories)
-        self.assertEqual(categories["FOOD_AND_DRINK"]["expenses"], 10.0)
+        # Category 4: Fallback grouped under Food & Drink
+        self.assertIn("Food & Drink", categories)
+        self.assertEqual(categories["Food & Drink"]["expenses"], 10.0)
 
     def test_phase3_dict_rows_with_plaid_categories(self):
         """
@@ -1708,9 +1708,12 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(result["expenses"], 150.0)
 
         # Verify effective categories are used
+        # With the new grouping, categories are grouped under their parent OlliDash groups
         categories = {c["category"]: c for c in result["categories"]}
-        self.assertIn("Family > Child Support", categories)
-        self.assertIn("GENERAL_MERCHANDISE_ELECTRONICS", categories)
+        self.assertIn("Family", categories)
+        self.assertEqual(categories["Family"]["expenses"], 100.0)
+        self.assertIn("Lifestyle & Entertainment", categories)
+        self.assertEqual(categories["Lifestyle & Entertainment"]["expenses"], 50.0)
 
     def test_phase3_category_validation_accepts_primary_categories(self):
         """
@@ -1895,9 +1898,172 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(result["expenses"], 100.0)
 
         # Verify effective category uses the user's override, not the new Plaid detailed category
+        # With the new grouping, custom categories like "Family > Child Support" are grouped under "Family"
         categories = {c["category"]: c for c in result["categories"]}
-        self.assertIn("Family > Child Support", categories)
-        self.assertEqual(categories["Family > Child Support"]["expenses"], 100.0)
+        self.assertIn("Family", categories)
+        self.assertEqual(categories["Family"]["expenses"], 100.0)
+
+    def test_regression_pennymac_mortgage_remains_expense(self):
+        """
+        Regression test: Pennymac mortgage with custom_category override is counted as expense.
+
+        Scenario:
+        - Plaid category: LOAN_PAYMENTS
+        - Custom category: RENT_AND_UTILITIES (user override for housing)
+        - Custom type: null (no type override)
+
+        Expected: Counted as an expense under Housing & Home, not a payment.
+        """
+        rows = [
+            # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            (1500.0, "LOAN_PAYMENTS", "RENT_AND_UTILITIES", None, "LOAN_PAYMENTS", "LOAN_PAYMENTS"),
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Mortgage should be in expenses, not payments
+        self.assertEqual(result["expenses"], 1500.0)
+        self.assertEqual(result["income"], 0.0)
+        self.assertEqual(result["refunds"], 0.0)
+
+        # Verify it's grouped under Housing & Home (via RENT_AND_UTILITIES mapping)
+        categories = {c["category"]: c for c in result["categories"]}
+        self.assertIn("Housing & Home", categories)
+        self.assertEqual(categories["Housing & Home"]["expenses"], 1500.0)
+
+    def test_regression_payments_excluded_from_spending(self):
+        """
+        Regression test: Payment transactions are excluded from spending calculations.
+
+        Scenario:
+        - Credit card payment from checking account
+        - Plaid category: LOAN_PAYMENTS
+        - No custom override
+        
+        Expected: Classified as payment, excluded from spending total.
+        """
+        rows = [
+            # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            (500.0, "LOAN_PAYMENTS", None, None, "LOAN_PAYMENTS", "LOAN_PAYMENTS"),
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Payment should NOT be in expenses or any financial category
+        self.assertEqual(result["expenses"], 0.0)
+        self.assertEqual(result["income"], 0.0)
+        self.assertEqual(result["refunds"], 0.0)
+
+        # Categories should be empty (payment excluded)
+        self.assertEqual(len(result["categories"]), 0)
+
+    def test_regression_transfers_excluded_from_spending(self):
+        """
+        Regression test: Transfer transactions are excluded from spending calculations.
+
+        Scenario:
+        - Transfer from checking to savings
+        - Plaid category: TRANSFER_OUT
+        - No custom override
+
+        Expected: Classified as transfer, excluded from spending total.
+        """
+        rows = [
+            # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            (300.0, "TRANSFER_OUT", None, None, "TRANSFER_OUT", "TRANSFER_OUT"),
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Transfer should NOT be in expenses or any financial category
+        self.assertEqual(result["expenses"], 0.0)
+        self.assertEqual(result["income"], 0.0)
+        self.assertEqual(result["refunds"], 0.0)
+
+        # Categories should be empty (transfer excluded)
+        self.assertEqual(len(result["categories"]), 0)
+
+    def test_regression_category_drilldown_matches_dashboard_spending(self):
+        """
+        Regression test: Category drill-down returns only spending transactions,
+        matching the dashboard's spending total for that category.
+
+        Scenario:
+        - Multiple Transportation transactions:
+          * $500 expense (Gasoline)
+          * $200 payment (auto loan) - should be excluded
+          * $50 expense (Parking)
+        
+        Expected dashboard Transportation total: $550 (expenses only)
+        Expected drill-down for Transportation: Same 2 expense transactions ($550)
+        """
+        rows = [
+            # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            (500.0, "TRANSPORTATION", "Transportation > Gasoline / Fuel", None, "TRANSPORTATION", "TRANSPORTATION_GAS"),
+            (200.0, "LOAN_PAYMENTS", None, None, "LOAN_PAYMENTS", "LOAN_PAYMENTS"),  # Payment, not in Transportation
+            (50.0, "TRANSPORTATION", "Transportation > Parking & Tolls", None, "TRANSPORTATION", "TRANSPORTATION_PARKING"),
+        ]
+
+        from app.dashboard_repository import _summarize_finances, _get_effective_type, _transaction_matches_grouping_category
+        
+        # Verify dashboard spending calculation
+        dashboard_result = _summarize_finances(rows)
+        
+        # Transportation should include only the two expenses ($500 + $50)
+        categories = {c["category"]: c for c in dashboard_result["categories"]}
+        self.assertIn("Transportation", categories)
+        self.assertEqual(categories["Transportation"]["expenses"], 550.0)
+
+        # Verify drill-down logic would return same transactions
+        drill_down_rows = [
+            row for row in rows
+            if _transaction_matches_grouping_category(
+                {"category": row[1], "custom_category": row[2]}, 
+                "Transportation"
+            ) and _get_effective_type({"category": row[1], "custom_category": row[2], "custom_type": row[3], "amount": row[0]}) not in {"payment", "transfer"}
+        ]
+        
+        # Should have 2 transactions (excludes the payment)
+        self.assertEqual(len(drill_down_rows), 2)
+        total_drilled = sum(row[0] for row in drill_down_rows)
+        self.assertEqual(total_drilled, 550.0)
+
+    def test_regression_refunds_reduce_spending(self):
+        """
+        Regression test: Refund transactions reduce spending calculations.
+
+        Scenario:
+        - $100 expense
+        - $50 refund (negative amount = refund)
+
+        Expected: 
+        - Expenses: $100
+        - Refunds: $50
+        - Net spending: $50
+        """
+        rows = [
+            # (amount, category, custom_category, custom_type, plaid_primary, plaid_detailed)
+            (100.0, "FOOD_AND_DRINK", None, None, "FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANTS"),
+            (-50.0, "FOOD_AND_DRINK", None, None, "FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANTS"),  # Negative = refund
+        ]
+
+        from app.dashboard_repository import _summarize_finances
+        result = _summarize_finances(rows)
+
+        # Both should be counted: $100 expense and $50 refund
+        self.assertEqual(result["expenses"], 100.0)
+        self.assertEqual(result["refunds"], 50.0)
+        self.assertEqual(result["net_cash_flow"], -50.0)  # refunds + income - expenses
+
+        # Verify by category
+        categories = {c["category"]: c for c in result["categories"]}
+        self.assertIn("Food & Drink", categories)
+        self.assertEqual(categories["Food & Drink"]["expenses"], 100.0)
+        self.assertEqual(categories["Food & Drink"]["refunds"], 50.0)
+        self.assertEqual(categories["Food & Drink"]["net"], 50.0)
 
 
 if __name__ == "__main__":

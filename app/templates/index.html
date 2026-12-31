@@ -1696,6 +1696,8 @@
         let supabaseClient = null;
         let transactionCategories = [];
         let detailedCategoriesByPrimary = {};
+        let customCategoriesByGroup = {};
+        let unifiedMapping = {};
         let accountDialogTarget = null;
 
         const loginPanel = document.getElementById('login-panel');
@@ -3140,59 +3142,8 @@
             // Get plaidPrimaryCategories from modal
             const plaidPrimaryCategories = modal._plaidPrimaryCategories;
 
-            // Build category groups using authoritative backend mapping
-            const grouped = new Map();
-            const userDefined = [];
-            const seenCategories = new Set();
-
-            // Build a set of all known Plaid detailed categories from the backend mapping
-            const knownPlaidDetailedCategories = new Set();
-            if (detailedCategoriesByPrimary && typeof detailedCategoriesByPrimary === 'object') {
-                Object.values(detailedCategoriesByPrimary).forEach(detailedList => {
-                    if (Array.isArray(detailedList)) {
-                        detailedList.forEach(cat => knownPlaidDetailedCategories.add(cat));
-                    }
-                });
-            }
-
-            allCategories.forEach(cat => {
-                // Skip duplicates
-                if (seenCategories.has(cat)) return;
-                seenCategories.add(cat);
-
-                // Check if this is a Plaid primary category
-                if (plaidPrimaryCategories[cat]) {
-                    if (!grouped.has(cat)) {
-                        grouped.set(cat, []);
-                    }
-                } else if (knownPlaidDetailedCategories.has(cat)) {
-                    // This is a known Plaid detailed category - find its primary
-                    let primary = null;
-                    if (detailedCategoriesByPrimary && typeof detailedCategoriesByPrimary === 'object') {
-                        for (const [primaryKey, detailedList] of Object.entries(detailedCategoriesByPrimary)) {
-                            if (Array.isArray(detailedList) && detailedList.includes(cat)) {
-                                primary = primaryKey;
-                                break;
-                            }
-                        }
-                    }
-                    if (primary) {
-                        if (!grouped.has(primary)) {
-                            grouped.set(primary, []);
-                        }
-                        grouped.get(primary).push(cat);
-                    } else {
-                        // This shouldn't happen, but treat as user-defined as fallback
-                        userDefined.push(cat);
-                    }
-                } else {
-                    // User-defined category
-                    userDefined.push(cat);
-                }
-            });
-
-            // Render Plaid categories grouped - initially collapsed
-            Array.from(grouped.entries()).forEach(([primary, detailedList]) => {
+            // Helper function to create a collapsible group with options
+            const createCollapsibleGroup = (groupName, options, isCustom = false) => {
                 const group = document.createElement('div');
                 group.className = 'category-group visible';
 
@@ -3218,7 +3169,7 @@
                 chevron.style.flexShrink = '0';
 
                 const label = document.createElement('span');
-                label.textContent = plaidPrimaryCategories[primary] || primary.replaceAll('_', ' ');
+                label.textContent = groupName;
 
                 groupHeader.append(chevron, label);
                 group.append(groupHeader);
@@ -3231,40 +3182,21 @@
                 optionsContainer.style.overflow = 'hidden';
                 optionsContainer.style.transition = 'max-height 0.2s ease';
 
-                // Add primary category option (only if there are no detailed categories)
-                if (!detailedList || detailedList.length === 0) {
-                    const primaryOption = document.createElement('div');
-                    primaryOption.className = 'category-option';
-                    if (selectedCategory === primary) {
-                        primaryOption.classList.add('selected');
+                options.forEach(optionValue => {
+                    const option = document.createElement('div');
+                    option.className = isCustom ? 'category-option category-option-custom' : 'category-option category-option-detailed';
+                    if (selectedCategory === optionValue) {
+                        option.classList.add('selected');
                     }
-                    primaryOption.addEventListener('click', () => {
+                    option.addEventListener('click', () => {
                         document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
-                        primaryOption.classList.add('selected');
-                        selectedCategory = primary;
+                        option.classList.add('selected');
+                        selectedCategory = optionValue;
                         updateButtonStates();
                     });
-                    primaryOption.textContent = plaidPrimaryCategories[primary] || primary.replaceAll('_', ' ');
-                    optionsContainer.append(primaryOption);
-                } else {
-                    // Add detailed categories
-                    detailedList.forEach(detailed => {
-                        const detailedOption = document.createElement('div');
-                        detailedOption.className = 'category-option category-option-detailed';
-                        if (selectedCategory === detailed) {
-                            detailedOption.classList.add('selected');
-                        }
-                        detailedOption.addEventListener('click', () => {
-                            document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
-                            detailedOption.classList.add('selected');
-                            selectedCategory = detailed;
-                            updateButtonStates();
-                        });
-                        const displayText = detailedCategoryLabels[detailed] || detailed.replaceAll('_', ' ');
-                        detailedOption.textContent = displayText;
-                        optionsContainer.append(detailedOption);
-                    });
-                }
+                    option.textContent = optionValue;
+                    optionsContainer.append(option);
+                });
 
                 group.append(optionsContainer);
 
@@ -3286,86 +3218,31 @@
                     }
                 });
 
-                content.append(group);
-            });
+                return group;
+            };
 
-            // Add user-defined categories section - collapsible
-            if (userDefined.length > 0) {
-                const userGroup = document.createElement('div');
-                userGroup.className = 'category-group visible';
-
-                const userHeader = document.createElement('div');
-                userHeader.className = 'category-group-header';
-                userHeader.style.cursor = 'pointer';
-                userHeader.style.userSelect = 'none';
-                userHeader.style.display = 'flex';
-                userHeader.style.alignItems = 'center';
-                userHeader.style.gap = '8px';
-                userHeader.style.padding = '10px 20px 6px 20px';
-                userHeader.style.fontSize = '.75rem';
-                userHeader.style.fontWeight = '600';
-                userHeader.style.color = '#728078';
-                userHeader.style.textTransform = 'uppercase';
-                userHeader.style.letterSpacing = '0.5px';
-
-                const chevron = document.createElement('span');
-                chevron.textContent = '▶';
-                chevron.style.display = 'inline-block';
-                chevron.style.width = '14px';
-                chevron.style.transition = 'transform 0.2s ease';
-                chevron.style.flexShrink = '0';
-
-                const label = document.createElement('span');
-                label.textContent = 'Custom Categories';
-
-                userHeader.append(chevron, label);
-                userGroup.append(userHeader);
-
-                // Container for custom category options - initially hidden
-                const customOptionsContainer = document.createElement('div');
-                customOptionsContainer.className = 'category-group-options';
-                customOptionsContainer.style.display = 'none';
-                customOptionsContainer.style.maxHeight = '0';
-                customOptionsContainer.style.overflow = 'hidden';
-                customOptionsContainer.style.transition = 'max-height 0.2s ease';
-
-                userDefined.forEach(custom => {
-                    const customOption = document.createElement('div');
-                    customOption.className = 'category-option category-option-custom';
-                    if (selectedCategory === custom) {
-                        customOption.classList.add('selected');
-                    }
-                    customOption.addEventListener('click', () => {
-                        document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
-                        customOption.classList.add('selected');
-                        selectedCategory = custom;
-                        updateButtonStates();
-                    });
-                    customOption.textContent = custom.replaceAll('_', ' ');
-                    customOptionsContainer.append(customOption);
-                });
-
-                userGroup.append(customOptionsContainer);
-
-                // Add click handler for expand/collapse custom categories
-                userHeader.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const isCollapsed = customOptionsContainer.style.display === 'none';
-
-                    if (isCollapsed) {
-                        // Expand
-                        customOptionsContainer.style.display = 'block';
-                        customOptionsContainer.style.maxHeight = 'none';
-                        chevron.style.transform = 'rotate(90deg)';
-                    } else {
-                        // Collapse
-                        customOptionsContainer.style.maxHeight = '0';
-                        customOptionsContainer.style.display = 'none';
-                        chevron.style.transform = 'rotate(0deg)';
+            // Build unified category selector using OlliDash groups with Plaid detailed categories mapped inside
+            // Render only the 12 OlliDash predefined groups and their 73 categories
+            if (customCategoriesByGroup && typeof customCategoriesByGroup === 'object') {
+                Object.entries(customCategoriesByGroup).forEach(([groupName, categoryList]) => {
+                    if (Array.isArray(categoryList) && categoryList.length > 0) {
+                        const options = categoryList.map(cat => `${groupName} > ${cat}`);
+                        const group = createCollapsibleGroup(groupName, options, false);
+                        
+                        // Add click handlers for category selection
+                        const categoryOptions = group.querySelectorAll('.category-option');
+                        categoryOptions.forEach(option => {
+                            option.addEventListener('click', () => {
+                                document.querySelectorAll('.category-option').forEach(o => o.classList.remove('selected'));
+                                option.classList.add('selected');
+                                selectedCategory = option.textContent.trim();
+                                updateButtonStates();
+                            });
+                        });
+                        
+                        content.append(group);
                     }
                 });
-
-                content.append(userGroup);
             }
 
             // Update button states
@@ -3757,9 +3634,13 @@
                 if (Array.isArray(categoriesData)) {
                     transactionCategories = categoriesData;
                     detailedCategoriesByPrimary = {};
+                    customCategoriesByGroup = {};
+                    unifiedMapping = {};
                 } else if (categoriesData && typeof categoriesData === 'object') {
                     transactionCategories = categoriesData.categories || [];
                     detailedCategoriesByPrimary = categoriesData.detailedByPrimary || {};
+                    customCategoriesByGroup = categoriesData.customCategoriesByGroup || {};
+                    unifiedMapping = categoriesData.unifiedMapping || {};
                 }
                 renderMonthlyTransactionGroups(data);
             } catch (error) {
@@ -3786,9 +3667,13 @@
                 if (Array.isArray(categoriesData)) {
                     transactionCategories = categoriesData;
                     detailedCategoriesByPrimary = {};
+                    customCategoriesByGroup = {};
+                    unifiedMapping = {};
                 } else if (categoriesData && typeof categoriesData === 'object') {
                     transactionCategories = categoriesData.categories || [];
                     detailedCategoriesByPrimary = categoriesData.detailedByPrimary || {};
+                    customCategoriesByGroup = categoriesData.customCategoriesByGroup || {};
+                    unifiedMapping = categoriesData.unifiedMapping || {};
                 }
                 renderTransactionRows(
                     container,

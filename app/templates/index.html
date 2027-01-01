@@ -801,9 +801,111 @@
         }
 
         .transaction-category-control {
-            display: grid;
-            justify-items: end;
-            gap: 5px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            justify-content: flex-end;
+            text-align: right;
+        }
+
+        .transaction-category-icon-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            justify-content: flex-end;
+        }
+
+        .transaction-category-icon-wrapper > div {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 1px;
+        }
+
+        .transaction-category-icon {
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .transaction-category-icon svg {
+            stroke-width: 1.7;
+            color: currentColor;
+        }
+
+        .transaction-category-name {
+            font-weight: 550;
+            font-size: .95rem;
+            line-height: 1.2;
+            color: #17211d;
+        }
+
+        .transaction-category-parent {
+            color: #87928b;
+            font-size: .75rem;
+            line-height: 1.2;
+        }
+
+        .category-edit-button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border: 1px solid #dfe5e0;
+            border-radius: 6px;
+            background: #fff;
+            cursor: pointer;
+            font-size: 1rem;
+            padding: 0;
+            color: #728078;
+            transition: all 0.2s ease;
+            flex-shrink: 0;
+        }
+
+        .category-edit-button:hover {
+            border-color: #9bb9a5;
+            background: #f8faf8;
+            color: #536159;
+        }
+
+        .category-edit-button:focus-visible {
+            outline: 2px solid #9bb9a5;
+            outline-offset: 2px;
+        }
+
+        .type-selector-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 0;
+        }
+
+        .type-selector-compact {
+            padding: 6px 24px 6px 10px;
+            font-size: .82rem;
+            border: 1px solid #dfe5e0;
+            border-radius: 6px;
+            background-color: #fff;
+            cursor: pointer;
+            min-width: 110px;
+            color: #17211d;
+            font-weight: 500;
+            transition: all 0.2s ease;
+        }
+
+        .type-selector-compact:hover {
+            border-color: #9bb9a5;
+            background-color: #f8faf8;
+        }
+
+        .type-selector-compact:focus-visible {
+            outline: 2px solid #9bb9a5;
+            outline-offset: 1px;
         }
 
         .transaction-category-select {
@@ -859,14 +961,14 @@
 
         .monthly-transaction-row {
             align-items: flex-start;
-            padding: 14px 16px;
+            padding: 12px 14px;
             border: 1px solid #e8ece8;
             border-radius: 13px;
             background: #fff;
         }
 
         .monthly-transaction-row + .monthly-transaction-row {
-            margin-top: 8px;
+            margin-top: 10px;
         }
 
         .transaction-meta {
@@ -1042,7 +1144,7 @@
             }
 
             .monthly-transaction-row {
-                padding: 13px 12px;
+                padding: 12px 12px;
             }
 
             .bottom-nav {
@@ -1684,6 +1786,245 @@
             style: 'currency',
             currency: 'USD'
         });
+
+        // Category to icon mapping - 73 OlliDash subcategories + Plaid fallbacks
+        const categoryIconMap = {
+            // Parent groups (for fallback when only parent is available)
+            'Housing & Home': { color: '#4CAF50' },
+            'Food & Drink': { color: '#FF9800' },
+            'Transportation': { color: '#2196F3', iconType: 'car' },
+            'Health & Wellness': { color: '#F44336' },
+            'Financial': { color: '#9C27B0' },
+            'Lifestyle & Entertainment': { color: '#E91E63' },
+            'Education & Work': { color: '#3F51B5' },
+            'Family & Pets': { color: '#009688' },
+            'Gifts & Celebrations': { color: '#FFC107' },
+            'Travel': { color: '#00BCD4' },
+            'Savings Goals': { color: '#8BC34A' },
+            'Income': { color: '#1B5E20', iconType: 'dollar' },
+            
+            // HOUSING & HOME subcategories (6)
+            'Rent / Mortgage': { color: '#4CAF50', iconType: 'housing' },
+            'Utilities': { color: '#C8E6C9', iconType: 'utilities' },
+            'Internet / Phone': { color: '#4CAF50', iconType: 'internet' },
+            'Home Maintenance & Repairs': { color: '#4CAF50', iconType: 'wrench' },
+            'Furniture / Appliances': { color: '#4CAF50', iconType: 'furniture' },
+            'Household Supplies': { color: '#4CAF50', iconType: 'package' },
+            
+            // FOOD & DRINK subcategories (4)
+            'Groceries': { color: '#FF9800', iconType: 'cart' },
+            'Dining Out': { color: '#FF9800', iconType: 'utensils' },
+            'Fast Food': { color: '#FF9800', iconType: 'hamburger' },
+            'Coffee Shops': { color: '#FF9800', iconType: 'coffee' },
+            
+            // TRANSPORTATION subcategories (8)
+            'Gasoline / Fuel': { color: '#2196F3', iconType: 'fuelPump' },
+            'Public Transit': { color: '#2196F3', iconType: 'bus' },
+            'Rideshare': { color: '#2196F3', iconType: 'car' },
+            'Car Insurance': { color: '#2196F3', iconType: 'shield' },
+            'Car Repairs & Maintenance': { color: '#2196F3', iconType: 'wrench' },
+            'Oil Changes': { color: '#2196F3', iconType: 'oilCan' },
+            'Parking & Tolls': { color: '#2196F3', iconType: 'parkingSign' },
+            'Vehicle Registration': { color: '#2196F3', iconType: 'document' },
+            
+            // HEALTH & WELLNESS subcategories (7)
+            'Healthcare / Doctor Visits': { color: '#F44336', iconType: 'stethoscope' },
+            'Prescriptions': { color: '#F44336', iconType: 'pill' },
+            'Dental': { color: '#F44336', iconType: 'tooth' },
+            'Vision': { color: '#F44336', iconType: 'eye' },
+            'Fitness / Gym': { color: '#F44336', iconType: 'dumbbell' },
+            'Personal Care': { color: '#F44336', iconType: 'scissors' },
+            'Health Supplements': { color: '#F44336', iconType: 'bottle' },
+            
+            // FINANCIAL subcategories (6)
+            'Debt Payments': { color: '#9C27B0', iconType: 'creditCard' },
+            'Insurance': { color: '#9C27B0', iconType: 'shield' },
+            'Taxes & Government Fees': { color: '#9C27B0', iconType: 'document' },
+            'Bank Fees': { color: '#9C27B0', iconType: 'coins' },
+            'Investment Contributions': { color: '#9C27B0', iconType: 'trendingUp' },
+            'Retirement Contributions': { color: '#9C27B0', iconType: 'piggyBank' },
+            
+            // LIFESTYLE & ENTERTAINMENT subcategories (7)
+            'Subscriptions & Memberships': { color: '#E91E63', iconType: 'ticket' },
+            'Entertainment': { color: '#E91E63', iconType: 'playButton' },
+            'Clothing': { color: '#E91E63', iconType: 'shirt' },
+            'Streaming Services': { color: '#E91E63', iconType: 'film' },
+            'Hobbies & Interests': { color: '#E91E63', iconType: 'palette' },
+            'Sports Equipment': { color: '#E91E63', iconType: 'ball' },
+            'Photography': { color: '#E91E63', iconType: 'camera' },
+            
+            // EDUCATION & WORK subcategories (6)
+            'Courses / Training': { color: '#3F51B5', iconType: 'graduationCap' },
+            'Books': { color: '#3F51B5', iconType: 'book' },
+            'Work-related Tools': { color: '#3F51B5', iconType: 'hammer' },
+            'Office & Equipment': { color: '#3F51B5', iconType: 'briefcase' },
+            'School Supplies': { color: '#3F51B5', iconType: 'pencil' },
+            'Conferences & Events': { color: '#3F51B5', iconType: 'microphone' },
+            
+            // FAMILY & PETS subcategories (7)
+            'Family Expenses': { color: '#009688', iconType: 'people' },
+            'Child Support': { color: '#009688', iconType: 'family' },
+            'Childcare': { color: '#009688', iconType: 'baby' },
+            'Family Activities': { color: '#009688', iconType: 'gamepad' },
+            'Baby Supplies': { color: '#009688', iconType: 'bottle' },
+            'Allowances': { color: '#009688', iconType: 'coins' },
+            'Pets / Pet Supplies': { color: '#009688', iconType: 'paw' },
+            
+            // GIFTS & CELEBRATIONS subcategories (3)
+            'Gifts & Celebrations': { color: '#FFC107', iconType: 'gift' },
+            'Birthday Gifts': { color: '#FFC107', iconType: 'gift' },
+            'Donations': { color: '#FFC107', iconType: 'heart' },
+            
+            // TRAVEL subcategories (4)
+            'Travel & Vacation': { color: '#00BCD4', iconType: 'suitcase' },
+            'Flights': { color: '#00BCD4', iconType: 'airplane' },
+            'Hotels / Lodging': { color: '#00BCD4', iconType: 'building' },
+            'Car Rentals': { color: '#00BCD4', iconType: 'carKey' },
+            
+            // SAVINGS GOALS subcategories (6)
+            'Emergency Fund': { color: '#8BC34A', iconType: 'safetyShield' },
+            'Vacation Fund': { color: '#8BC34A', iconType: 'airplane' },
+            'New Car Fund': { color: '#8BC34A', iconType: 'car' },
+            'House Down Payment': { color: '#8BC34A', iconType: 'housing' },
+            'Retirement Savings': { color: '#8BC34A', iconType: 'rockingChair' },
+            'Other Savings Goals': { color: '#8BC34A', iconType: 'piggyBank' },
+            
+            // INCOME subcategories (9)
+            'Salary / Wages': { color: '#1B5E20', iconType: 'dollar' },
+            'Rental Income': { color: '#1B5E20', iconType: 'dollar' },
+            'Business / Contractor Income': { color: '#1B5E20', iconType: 'dollar' },
+            'Interest Earned': { color: '#1B5E20', iconType: 'dollar' },
+            'Dividends': { color: '#1B5E20', iconType: 'dollar' },
+            'Retirement / Pension': { color: '#1B5E20', iconType: 'dollar' },
+            'Government Benefits': { color: '#1B5E20', iconType: 'dollar' },
+            'Tax Refunds': { color: '#1B5E20', iconType: 'dollar' },
+            'Other Income': { color: '#1B5E20', iconType: 'dollar' },
+            
+            // Unmapped Plaid categories
+            'Loan Payments': { color: '#D8BFD8', iconType: 'creditCard' },
+            'Transfer In': { color: '#B0C4DE', iconType: 'arrowIn' },
+            'Transfer Out': { color: '#B0C4DE', iconType: 'arrowOut' },
+            'General Merchandise': { color: '#D8BFD8', iconType: 'shoppingBag' },
+            'Food & Drink': { color: '#FFE0B2', iconType: 'foodDrink' },
+            'Food And Drink': { color: '#FFE0B2', iconType: 'foodDrink' },
+            'Personal Care': { color: '#B2DFDB', iconType: 'personalCare' },
+            'Rent & Utilities': { color: '#C8E6C9', iconType: 'housing' },
+            'default': { color: '#757575', iconType: 'tag' }
+        };
+
+        function getCategoryIcon(categoryName, plaidPrimaryCategory = null) {
+            if (!categoryName) {
+                // If no category name but we have a Plaid primary category, try to use that
+                if (plaidPrimaryCategory) {
+                    const friendlyName = plaidCategoryToFriendlyName(plaidPrimaryCategory);
+                    if (categoryIconMap[friendlyName]) {
+                        const iconData = categoryIconMap[friendlyName];
+                        return `<svg class="transaction-category-icon" style="background-color: ${iconData.color};" viewBox="0 0 24 24" fill="white" aria-hidden="true">
+                            ${getSvgPathByType(iconData.iconType)}
+                        </svg>`;
+                    }
+                }
+                return null;
+            }
+            
+            // For OlliDash categories: "Group > Subcategory"
+            let iconData = categoryIconMap[categoryName];
+            
+            // If no exact match and categoryName contains " > ", try just the subcategory part
+            if (!iconData && categoryName.includes(' > ')) {
+                const subcategoryName = categoryName.split(' > ')[1].trim();
+                iconData = categoryIconMap[subcategoryName];
+            }
+            
+            // Fall back to default if still no match
+            if (!iconData) {
+                iconData = categoryIconMap['default'];
+            }
+            
+            if (!iconData.iconType) {
+                // Fallback for parent groups without specific subcategory
+                return null;
+            }
+            
+            // Return SVG markup
+            return `<svg class="transaction-category-icon" style="background-color: ${iconData.color};" viewBox="0 0 24 24" fill="white" aria-hidden="true">
+                ${getSvgPathByType(iconData.iconType)}
+            </svg>`;
+        }
+
+        const SVG_ICON_PATHS = {
+            'housing': 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
+            'utilities': 'M9 1c-1.66 0-3 1.34-3 3v5c0 1.1-.9 2-2 2v2h12v-2c-1.1 0-2-.9-2-2V4c0-1.66-1.34-3-3-3m3 15h-6v2h6v-2',
+            'rent': 'M3 13h2v8H3zm4-8h2v16H7zm4-4h2v20h-2zm4 4h2v16h-2zm4-8h2v24h-2z',
+            'cart': 'M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.16.12-.33.12-.5 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z',
+            'utensils': 'M11 9H9V2H7v7H5v2h2v7H7v2h2v-9h2v9h2v-2h-2v-7h2V9z',
+            'coffee': 'M17 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zm0-10h2v2h-2z',
+            'fuelPump': 'M12 2l-7 7v7c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2v-7L12 2z',
+            'car': 'M18.92 6C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.22.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-6zM6.5 16c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm11 0c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z',
+            'bus': 'M7 7v2h2V7H7zm4 0v2h2V7h-2zM3 5c0-1.1.9-2 2-2h8c1.1 0 2 .9 2 2v14c0 1.1-.9 2-2 2H5c-1.1 0-2-.9-2-2V5zm2 12v2h8v-2H5z',
+            'wrench': 'M11 7l5.5-5.5c.78-.78 2.05-.78 2.83 0l2.83 2.83c.78.78.78 2.05 0 2.83L16.66 13c-.39.39-1.02.39-1.41 0L14 11.83c-.39-.39-1.02-.39-1.41 0l-1.17 1.17z',
+            'pill': 'M6 2l12 12-6 6-12-12 6-6z',
+            'stethoscope': 'M17 15c1.66 0 2.99-1.34 2.99-3S18.66 9 17 9c-.95 0-1.78.5-2.24 1.25.5.5.81 1.21.81 2s-.31 1.5-.81 2c.46.75 1.29 1.25 2.24 1.25z',
+            'dumbbell': 'M4 8h3v8H4zm4-4h2v16H8zm4 2h3v12h-3z',
+            'gift': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm3.5-9h-3V8h-1v3h-3v1h3v3h1v-3h3v-1z',
+            'creditCard': 'M4 6h16c1.1 0 2 .9 2 2v10c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V8c0-1.1.9-2 2-2m0 6h16',
+            'piggyBank': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-13c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5z',
+            'arrowIn': 'M4 12h14m-4-4l4 4-4 4',
+            'arrowOut': 'M20 12H6m4-4l-4 4 4 4',
+            'tag': 'M21 7l-7-7H4c-1.1 0-2 .9-2 2v13c0 1.1.9 2 2 2h13c1.1 0 2-.9 2-2V7z',
+            'coins': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-13c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5z',
+            'playButton': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15V9l6 4-6 4z',
+            'book': 'M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM9 4h2v5H9V4zm9 15H6V4h1v5h8V4h2v15z',
+            'trendingUp': 'M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12v-6z',
+            'smartphone': 'M17 2H7c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 18H7V4h10v16zm-5-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
+            'briefcase': 'M18 6h-2V4c0-1.1-.9-2-2-2h-4c-1.1 0-2 .9-2 2v2H6c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-4-2h-4v2h4V4zm4 13H6V8h12v9z',
+            'people': 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z',
+            'family': 'M9 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm0 7c-2.67 0-8 1.34-8 4v3h16v-3c0-2.66-5.33-4-8-4zm6 5h-12v-2c0-1 4-2 6-2s6 1 6 2v2z',
+            'paw': 'M12 10.5c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm7.5 2.5c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-15 0c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm4.5-11c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM12 15c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
+            'tooth': 'M12 2c-1.1 0-2 .9-2 2v7c0 1.1.9 2 2 2s2-.9 2-2V4c0-1.1-.9-2-2-2zm6 9v-2c0-1.1-.9-2-2-2s-2 .9-2 2v7c0 1.66-1.34 3-3 3s-3-1.34-3-3v-7c0-1.1-.9-2-2-2s-2 .9-2 2v2l1 9c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2l1-9z',
+            'camera': 'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z',
+            'film': 'M18 4v-2h-2V0h-2v2h-8V0H4v2H2v2h2v14c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4h2zM4 20c-1.1 0-2-.9-2-2V6h16v12c0 1.1-.9 2-2 2H4z',
+            'carKey': 'M18.92 4.26L16.46 1.8c-.78-.78-2.05-.78-2.83 0l-2.83 2.83c-.78.78-.78 2.05 0 2.83L13.3 10h-9.3c-.55 0-1 .45-1 1v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h10v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8c0-.55-.45-1-1-1h-1.63l2.92-2.92c.78-.78.78-2.05 0-2.83zm-8.5 7.74h-9v-6h9v6zm-4-5c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+            'package': 'M12.63 2.23C12.28 2.08 11.72 2.08 11.37 2.23L2.1 5.9c-.27.14-.5.44-.5.75v8.7c0 .31.23.61.5.75l9.27 3.67c.35.15.91.15 1.26 0l9.27-3.67c.27-.14.5-.44.5-.75v-8.7c0-.31-.23-.61-.5-.75L12.63 2.23zM12 4.6l7.5 3.75V15.4L12 19.15l-7.5-3.75V8.35L12 4.6zM7 12.5c0 .83.67 1.5 1.5 1.5S10 13.33 10 12.5 9.33 11 8.5 11 7 11.67 7 12.5zm8-6c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5S17.33 5 16.5 5 15 5.67 15 6.5z',
+            'suitcase': 'M20 3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H4V5h16v14zm-9-10h2v2h-2z',
+            'airplane': 'M10.18 9L3 7.46v8.08L10.18 15M19 6.54L7 2v2.5h-.5C5.67 4.5 5 5.12 5 5.86v3.28c0 .74.67 1.36 1.5 1.36H7V22h2v-11.5h.18L19 20v-13.46z',
+            'dollar': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-13c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zm0 2c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z',
+            'baby': 'M9.5 1.5C5.36 1.5 2 4.86 2 9c0 2.41 1.23 4.55 3.08 5.84-.03.33-.08.66-.08 1.01v3h2v-3c0-.35.05-.68.08-1.01 1.85 1.29 3.08 3.43 3.08 5.84h2c0-2.41 1.23-4.55 3.08-5.84.03.33.08.66.08 1.01v3h2v-3c0-.35-.05-.68-.08-1.01C16.77 13.55 17.9 11.41 17.9 9c0-4.14-3.36-7.5-7.5-7.5H9.5zM13 5h-2v2h2V5zm-6 0H5v2h2V5zm3-3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z',
+            'ball': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11z',
+            'bottle': 'M14 2H10c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h4c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 18v2h-2v-2h2zm4-4h-8V4h8v12z',
+            'building': 'M19 13h-6v10h-2v-10H5v10H3V13c0-1.1.9-2 2-2h12c1.1 0 2 .9 2 2zm-9-11c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 4c-1.66 0-3 1.34-3 3v2H4v2h5v-2c0-1.66 1.34-3 3-3s3 1.34 3 3v2h5v-2h-2v-2c0-1.66-1.34-3-3-3zm0 8v2h2v-2h-2zm-4-6h2v2h-2v-2zm0 4h2v2h-2v-2zm8-4h2v2h-2v-2zm0 4h2v2h-2v-2z',
+            'check': 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z',
+            'document': 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zM16 18H8v-2h8v2zm0-4H8v-2h8v2zm0-4H8V8h8v2z',
+            'eye': 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
+            'furniture': 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l20 0V4c0-1.1-.9-2-2-2zm0 12h-8v8H4v-8H2V4h18v10z',
+            'gamepad': 'M20 6h-2.15c-.74-1.6-2.04-2.97-3.6-3.7v-.3c0-1.1-.9-2-2-2h-2.5c-1.1 0-2 .9-2 2v.3C5.15 3.03 3.85 4.4 3.15 6H2c-1.1 0-2 .9-2 2v3h2.26c.52 1.1 1.56 2.09 2.81 2.71V13c0 1.1.9 2 2 2h2.5c1.1 0 2-.9 2-2v-.58c1.25-.62 2.29-1.61 2.81-2.71H22v-3c0-1.1-.9-2-2-2zm-7 2.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4 4c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z',
+            'graduationCap': 'M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V19h2V9L12 3z',
+            'hamburger': 'M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z',
+            'hammer': 'M11 7l5.5-5.5c.78-.78 2.05-.78 2.83 0l2.83 2.83c.78.78.78 2.05 0 2.83L16.66 13c-.39.39-1.02.39-1.41 0L14 11.83c-.39-.39-1.02-.39-1.41 0l-1.17 1.17c-.78.78-.78 2.05 0 2.83l1.41 1.41c.39.39.39 1.02 0 1.41L10.5 17l1.41 1.41L7.5 22l-1.41-1.41L4.68 23.4c-.39.39-1.02.39-1.41 0l-1.41-1.41c-.39-.39-.39-1.02 0-1.41l3.09-3.09L4.03 15.68c-.78-.78-.78-2.05 0-2.83l1.17-1.17c-.39-.39-1.02-.39-1.41 0L1.37 13.27c-.78.78-.78 2.05 0 2.83L6 21l1.41 1.41L7 23.83c.39.39 1.02.39 1.41 0l1.41-1.41z',
+            'heart': 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
+            'internet': 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
+            'microphone': 'M12 15c1.66 0 2.99-1.34 2.99-3L15 6c0-1.66-1.34-3-3-3S9 4.34 9 6v6c0 1.66 1.34 3 3 3z',
+            'oilCan': 'M12 2l-7 7v7c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2v-7l-7-7zm0 2.5l4.5 4.5v4.5H7.5v-4.5L12 4.5z',
+            'palette': 'M12 3C6.48 3 2 7.48 2 13c0 2.85 1.2 5.4 3.1 7.23.84.68 1.74 1.26 2.72 1.71.98.45 2.03.73 3.14.85 1.11.12 2.23.12 3.34 0 1.11-.12 2.16-.4 3.14-.85.98-.45 1.88-1.03 2.72-1.71 1.9-1.83 3.1-4.38 3.1-7.23 0-5.52-4.48-10-10-10zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm4-10c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-8 0c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm0-5c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2z',
+            'parkingSign': 'M13 3H9c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h4c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 11h-2v-4h2v4zm1-7h-3V6h3v1z',
+            'pencil': 'M17.3 6.3L6 17.6V20h2.4L19.7 8.7c.4-.4.4-1 0-1.4l-1.4-1.3zm2.1-3.4L18.7.9c-.4-.4-1-.4-1.4 0l-1.8 1.8 3.5 3.5 1.8-1.8z',
+            'percent': 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v2h-2V7zm0 8h2v2h-2v-2zM6.5 10c.83 0 1.5-.67 1.5-1.5S7.33 7 6.5 7 5 7.67 5 8.5 5.67 10 6.5 10zm11 2c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5 1.5-.67 1.5-1.5-.67-1.5-1.5-1.5z',
+            'rockingChair': 'M10 20c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm4 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zM2 7h20c1.1 0 2-.9 2-2s-.9-2-2-2H2c-1.1 0-2 .9-2 2s.9 2 2 2zm18 8H4c-1.1 0-2 .9-2 2v3h2v-3h16v3h2v-3c0-1.1-.9-2-2-2z',
+            'safetyShield': 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 2l7 3.5v5.5c0 4.47-2.9 8.69-7 10.06-4.1-1.37-7-5.59-7-10.06V6.5l7-3.5z',
+            'scissors': 'M9.5 6.5c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2 2-.9 2-2zm0 11c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2 2-.9 2-2zM15 6l-6 6 6 6V6z',
+            'shield': 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 2l7 3.5v5.5c0 4.47-2.9 8.69-7 10.06-4.1-1.37-7-5.59-7-10.06V6.5l7-3.5z',
+            'shirt': 'M16 2H8c-1.1 0-2 .9-2 2v3h2V4h8v3h2V4c0-1.1-.9-2-2-2zm3 7h-1V9c0-2.76-2.24-5-5-5s-5 2.24-5 5v.5H5c-1.1 0-2 .9-2 2v9c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-9c0-1.1-.9-2-2-2zm-7 11h-2v-5h2v5zm0-7H8V9c0-1.66 1.34-3 3-3s3 1.34 3 3v1.5h-3z',
+            'ticket': 'M20 12c-1.1 0-2 .9-2 2v3H6v-3c0-1.1-.9-2-2-2s-2 .9-2 2v3v3c0 1.1.9 2 2 2s2-.9 2-2v-1h12v1c0 1.1.9 2 2 2s2-.9 2-2v-3v-3c0-1.1-.9-2-2-2z',
+            'shoppingBag': 'M7 4c0-1.1.9-2 2-2h6c1.1 0 2 .9 2 2h3c1.1 0 2 .9 2 2v14c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2h3M9 2v3h6V2',
+            'foodDrink': 'M11 4v8h2V4zm1 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6-5h2v8h-2V4zm0 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zM4 6c0-1.1.9-2 2-2s2 .9 2 2v8H6v-8c0-1.1-.9-2-2-2zm0 8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+            'personalCare': 'M12 2c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-2 4h4c1.1 0 2 .9 2 2v2h3v2h-3v2h3v2h-3v2h3v2h-3v-2H8v2H5v-2h3v-2H5v-2h3v-2H5v-2h3V8c0-1.1.9-2 2-2z',
+        };
+
+        function getSvgPathByType(iconType) {
+            const path = SVG_ICON_PATHS[iconType] || SVG_ICON_PATHS['tag'];
+            return `<path d="${path}" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+        }
+
         let categoryChart = null;
         let currentMonth = '';
         let selectedSummaryMode = 'expenses';
@@ -1699,6 +2040,16 @@
         let customCategoriesByGroup = {};
         let unifiedMapping = {};
         let accountDialogTarget = null;
+
+        // Convert Plaid category code to friendly display name
+        function plaidCategoryToFriendlyName(plaidCode) {
+            if (!plaidCode) return null;
+            // Replace underscores with spaces, lowercase, then title-case
+            return plaidCode
+                .replace(/_/g, ' ')
+                .toLowerCase()
+                .replace(/\b\w/g, letter => letter.toUpperCase());
+        }
 
         const loginPanel = document.getElementById('login-panel');
         const dashboardPanel = document.getElementById('dashboard-panel');
@@ -2430,15 +2781,28 @@
         async function loadMonths() {
             const months = await fetchJson('/months');
             const select = document.getElementById('month-select');
+            const currentMonth_ = localCurrentMonth();
             const availableMonths = Array.isArray(months)
                 ? months.filter(month => /^\d{4}-\d{2}$/.test(month))
                 : [];
-            const rememberedMonth = sessionStorage.getItem(selectedMonthStorageKey());
-            const preferredMonth = /^\d{4}-\d{2}$/.test(currentMonth)
-                ? currentMonth
-                : /^\d{4}-\d{2}$/.test(rememberedMonth || '')
-                    ? rememberedMonth
-                    : availableMonths[0] || localCurrentMonth();
+            
+            // Ensure current month is in the list even if it has no transactions
+            if (!availableMonths.includes(currentMonth_)) {
+                availableMonths.push(currentMonth_);
+                availableMonths.sort((a, b) => b.localeCompare(a));
+            }
+            
+            // Priority: preserve active session selection, default to current month on fresh login
+            let preferredMonth;
+            if (/^\d{4}-\d{2}$/.test(currentMonth)) {
+                // Already selected during this session - preserve it
+                preferredMonth = currentMonth;
+            } else {
+                // currentMonth is empty (fresh login or page load)
+                // NEVER use remembered month; always default to current month
+                preferredMonth = currentMonth_;
+            }
+            
             setCurrentMonth(preferredMonth);
             select.value = currentMonth;
 
@@ -2689,12 +3053,10 @@
                 if (showMonthlyDetails) {
                     const metadata = document.createElement('p');
                     metadata.className = 'transaction-meta';
-                    const category = (item.category || item.plaid_category || 'Unknown')
-                        .replaceAll('_', ' ');
                     const account = item.account_name
                         || (item.account_mask ? `Account ending ${item.account_mask}` : null)
                         || 'Account unavailable';
-                    metadata.textContent = `${category} · ${account}`;
+                    metadata.textContent = account;
                     details.append(metadata);
                 } else {
                     const date = document.createElement('p');
@@ -2746,36 +3108,86 @@
                     const categoryControl = document.createElement('div');
                     categoryControl.className = 'transaction-category-control';
 
-                    // Determine effective category and source
-                    const effectiveCategory = item.custom_category || item.plaid_detailed_category || item.plaid_primary_category || null;
-                    const categorySource = item.custom_category
-                        ? 'Custom'
-                        : item.plaid_detailed_category
-                        ? 'Plaid Detailed'
-                        : item.plaid_primary_category
-                        ? 'Plaid Primary'
-                        : 'Unknown';
-
-                    const categoryLabel = document.createElement('span');
-                    categoryLabel.className = 'transaction-category-label';
+                    // Determine effective category (backend computes: custom > automatic > plaid)
+                    const effectiveCategory = item.category || null;
+                    const plaidPrimary = item.plaid_primary_category || null;
+                    
+                    // Extract parent group and subcategory from effective category
+                    // Format: "Group > Subcategory" (OlliDash) or Plaid category code or null
+                    let categoryName = '';
+                    let parentGroup = '';
+                    let isOlliDashCategory = false;
+                    let iconLookupCategory = effectiveCategory;  // Category to use for icon lookup
+                    
                     if (effectiveCategory) {
-                        categoryLabel.textContent = `${categorySource}: ${effectiveCategory.replaceAll('_', ' ')}`;
+                        if (effectiveCategory.includes(' > ')) {
+                            // OlliDash category format: "Group > Subcategory"
+                            isOlliDashCategory = true;
+                            const parts = effectiveCategory.split(' > ');
+                            parentGroup = parts[0].trim();
+                            categoryName = parts[1].trim();
+                        } else if (effectiveCategory.includes('_') || 
+                                   (effectiveCategory === effectiveCategory.toUpperCase() && effectiveCategory !== '')) {
+                            // Unmapped Plaid category code: convert to friendly name
+                            // Detects both underscore-delimited codes (FOOD_AND_DRINK) and single-word codes (ENTERTAINMENT)
+                            isOlliDashCategory = false;
+                            categoryName = plaidCategoryToFriendlyName(effectiveCategory);
+                            iconLookupCategory = categoryName;  // Use friendly name for icon lookup
+                        } else {
+                            // Already formatted friendly name or simple string
+                            isOlliDashCategory = false;
+                            categoryName = effectiveCategory;
+                        }
                     } else {
-                        categoryLabel.textContent = 'No category';
+                        categoryName = 'No category';
                     }
 
+                    // Create a wrapper for icon and category text
+                    const categoryContent = document.createElement('div');
+                    categoryContent.className = 'transaction-category-icon-wrapper';
+
+                    // Add icon if category exists
+                    if (effectiveCategory) {
+                        const iconHtml = getCategoryIcon(iconLookupCategory, plaidPrimary);
+                        if (iconHtml) {
+                            categoryContent.innerHTML = iconHtml;
+                        }
+                    }
+
+                    // Category text wrapper
+                    const textWrapper = document.createElement('div');
+                    
+                    // Category name (prominent)
+                    const categoryNameSpan = document.createElement('span');
+                    categoryNameSpan.className = 'transaction-category-name';
+                    categoryNameSpan.textContent = categoryName;
+                    textWrapper.append(categoryNameSpan);
+                    
+                    // Parent group (smaller text) - only for OlliDash categories
+                    if (parentGroup && isOlliDashCategory) {
+                        const parentGroupSpan = document.createElement('span');
+                        parentGroupSpan.className = 'transaction-category-parent';
+                        parentGroupSpan.textContent = parentGroup;
+                        textWrapper.append(parentGroupSpan);
+                    }
+
+                    categoryContent.append(textWrapper);
+                    categoryControl.append(categoryContent);
+
+                    // Compact pencil button
                     const categoryButton = document.createElement('button');
                     categoryButton.type = 'button';
-                    categoryButton.className = 'category-selector-trigger';
-                    categoryButton.textContent = effectiveCategory ? effectiveCategory.replaceAll('_', ' ') : 'Select category';
+                    categoryButton.className = 'category-edit-button';
+                    categoryButton.innerHTML = '✎';  // Pencil icon
                     categoryButton.setAttribute('aria-label', `Change category for ${item.merchant || 'transaction'}`);
+                    categoryButton.title = 'Edit category';
 
                     // Create and manage the category picker modal
                     categoryButton.addEventListener('click', () => {
                         showCategoryPicker(item, effectiveCategory, transactionCategories, showMonthlyDetails);
                     });
 
-                    categoryControl.append(categoryLabel, categoryButton);
+                    categoryControl.append(categoryButton);
                     row.append(categoryControl);
                 }
 
@@ -2817,19 +3229,63 @@
                         }
                     }
 
-                    const typeButton = document.createElement('button');
-                    typeButton.type = 'button';
-                    typeButton.className = 'type-selector-trigger';
-                    typeButton.textContent = effectiveType
-                        ? effectiveType.replaceAll('_', ' ').replace(/^(.)/, c => c.toUpperCase())
-                        : 'Select type';
-                    typeButton.setAttribute('aria-label', `Change type for ${item.merchant || 'transaction'}`);
-
-                    typeButton.addEventListener('click', () => {
-                        showTypePicker(item, effectiveType, showMonthlyDetails);
+                    // Compact type dropdown (select element)
+                    const typeSelect = document.createElement('select');
+                    typeSelect.className = 'type-selector-compact';
+                    typeSelect.setAttribute('aria-label', `Transaction type for ${item.merchant || 'transaction'}`);
+                    
+                    const typeOptions = [
+                        { value: 'expense', label: 'Expense' },
+                        { value: 'income', label: 'Income' },
+                        { value: 'transfer', label: 'Transfer' },
+                        { value: 'payment', label: 'Payment' },
+                        { value: 'refund', label: 'Refund' },
+                        { value: 'neutral', label: 'Neutral' }
+                    ];
+                    
+                    typeOptions.forEach(opt => {
+                        const option = document.createElement('option');
+                        option.value = opt.value;
+                        option.textContent = opt.label;
+                        if (effectiveType && effectiveType.toLowerCase() === opt.value.toLowerCase()) {
+                            option.selected = true;
+                        }
+                        typeSelect.append(option);
+                    });
+                    
+                    typeSelect.addEventListener('change', async () => {
+                        const newType = typeSelect.value || null;
+                        try {
+                            const response = await fetch('/update-transaction-type', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    transaction_id: item.id,
+                                    custom_type: newType
+                                })
+                            });
+                            
+                            if (!response.ok) {
+                                console.error('Failed to update transaction type');
+                                // Reset to previous value
+                                typeOptions.forEach(opt => {
+                                    if (effectiveType && effectiveType.toLowerCase() === opt.value.toLowerCase()) {
+                                        typeSelect.value = opt.value;
+                                    }
+                                });
+                            }
+                        } catch (error) {
+                            console.error('Error updating transaction type:', error);
+                            // Reset to previous value
+                            typeOptions.forEach(opt => {
+                                if (effectiveType && effectiveType.toLowerCase() === opt.value.toLowerCase()) {
+                                    typeSelect.value = opt.value;
+                                }
+                            });
+                        }
                     });
 
-                    typeControl.append(typeLabel, typeButton);
+                    typeControl.append(typeLabel, typeSelect);
                     row.append(typeControl);
                 }
                 container.append(row);
@@ -3866,11 +4322,16 @@
                 activeUserId = null;
                 dashboardRequestVersion += 1;
                 transactionsRequestVersion += 1;
+                // Clear the user's remembered month on logout
+                const logoutMonthKey = `ollidash:selected-month:${activeUserId || 'anonymous'}`;
+                sessionStorage.removeItem(logoutMonthKey);
                 plaidItemsContainer.replaceChildren();
                 const accountDialog = document.getElementById('account-dialog');
                 if (accountDialog.open) {
                     accountDialog.close();
                 }
+                activeUserId = null;
+                currentMonth = '';
                 dashboardPanel.hidden = true;
                 bottomNav.hidden = true;
                 loginPanel.hidden = false;
@@ -3893,6 +4354,9 @@
                     dashboardRequestVersion += 1;
                     transactionsRequestVersion += 1;
                     currentMonth = '';
+                    // Clear the old user's remembered month on new login
+                    const oldMonthStorageKey = `ollidash:selected-month:${activeUserId || 'anonymous'}`;
+                    sessionStorage.removeItem(oldMonthStorageKey);
                     plaidItemsContainer.replaceChildren();
                     closeAccountDetails();
                 }

@@ -17,6 +17,7 @@ from app.database import (
     get_transactions_by_category as get_sqlite_transactions_by_category,
 )
 from app.auth import AuthenticatedUser
+from app.plaid_category_mappings import get_automatic_ollidash_category
 from app.settings import (
     DASHBOARD_DATA_SOURCE,
     DASHBOARD_PLAID_ENV,
@@ -69,6 +70,32 @@ _PLAID_TO_OLLIDASH_GROUP_MAP = {
 
 class DashboardReadError(Exception):
     pass
+
+
+def _get_automatic_category(custom_category, plaid_detailed_category, plaid_primary_category):
+    """
+    Compute automatic OlliDash category for display.
+    
+    Display priority:
+    1. Manual custom_category (if set, return None to indicate no automatic mapping)
+    2. Automatic mapping from plaid_detailed_category or plaid_primary_category
+    3. None (let caller fall back to plaid_primary_category)
+    
+    Args:
+        custom_category: User's manual override or None
+        plaid_detailed_category: Plaid's detailed category code or None
+        plaid_primary_category: Plaid's primary category code or None
+    
+    Returns:
+        str in format "Group > Subcategory" if automatic mapping available, else None
+    """
+    # If user manually selected a category, don't return automatic (let caller use custom)
+    if custom_category:
+        return None
+    
+    # Compute automatic category from Plaid data
+    automatic = get_automatic_ollidash_category(plaid_detailed_category, plaid_primary_category)
+    return automatic
 
 
 def build_transaction_classification_preview(transaction):
@@ -657,7 +684,7 @@ def get_monthly_transactions(user: AuthenticatedUser, month):
                 "date": row[4],
                 "plaid_category": row[5],
                 "custom_category": row[6],
-                "category": row[6] or row[5],
+                "category": row[6] or _get_automatic_category(row[6], row[8], row[7]) or row[5],
                 "plaid_primary_category": row[7],
                 "plaid_detailed_category": row[8],
                 "custom_type": row[9],
@@ -696,7 +723,7 @@ def get_monthly_transaction_context(user: AuthenticatedUser, month):
                 "custom_category": row[5],
                 "plaid_primary_category": row[6],
                 "plaid_detailed_category": row[7],
-                "display_category": row[5] or row[4] or "Unknown",
+                "display_category": row[5] or _get_automatic_category(row[5], row[7], row[6]) or row[4] or "Unknown",
                 "transaction_currency_code": row[8],
                 "pending": bool(row[9]) if row[9] is not None else None,
                 "account_id": row[10],

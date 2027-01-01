@@ -61,3 +61,18 @@ PLAID_SYNC_TOMBSTONES_ENABLED = (
 PLAID_SYNC_REVISIONS_ENABLED = (
     os.getenv("PLAID_SYNC_REVISIONS_ENABLED", "").strip().lower() == "true"
 )
+
+PLAID_WEBHOOK_ENABLED = (
+    os.getenv("PLAID_WEBHOOK_ENABLED", "").strip().lower() == "true"
+)
+
+PLAID_WEBHOOK_AUTO_SYNC_ENABLED = (
+    os.getenv("PLAID_WEBHOOK_AUTO_SYNC_ENABLED", "").strip().lower() == "true"
+)
+
+# Webhook verification keys storage strategy:
+# In Phase 1: test keys only (hardcoded in webhook endpoint)
+# In Phase 2: retrieve from Plaid API with caching
+# In production: refresh periodically with error fallback
+
+

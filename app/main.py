@@ -1,4 +1,4 @@
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 import json
 import logging
@@ -10,6 +10,27 @@ from uuid import UUID, uuid4
 from plaid.exceptions import ApiException
 from pydantic import BaseModel, StrictBool
 from urllib3.exceptions import HTTPError as Urllib3Error
+import jwt
+
+from app.webhook_verification import (
+    verify_webhook_signature,
+    WebhookVerificationError,
+    WebhookSignatureInvalidError,
+    WebhookBodyHashMismatchError,
+    WebhookExpiredError,
+)
+
+from app.webhook_dispatch import (
+    dispatch_sync_updates_available,
+    WebhookDispatchError,
+    ItemNotFoundError,
+    UserNotFoundError,
+    SyncNotPreparedError,
+)
+
+from app.webhook_sync_coordinator import (
+    execute_background_sync,
+)
 
 from app.database import (
     ReplicaStaleError,
@@ -296,6 +317,109 @@ PLAID_DETAILED_CATEGORIES_BY_PRIMARY = {
 _ALL_PLAID_DETAILED_CATEGORIES = set()
 for detailed_list in PLAID_DETAILED_CATEGORIES_BY_PRIMARY.values():
     _ALL_PLAID_DETAILED_CATEGORIES.update(detailed_list)
+
+
+# 12 OlliDash predefined category groups with 73 categories
+PREDEFINED_CUSTOM_CATEGORIES = {
+    "Housing & Home": [
+        "Rent / Mortgage",
+        "Utilities",
+        "Internet / Phone",
+        "Home Maintenance & Repairs",
+        "Furniture / Appliances",
+        "Household Supplies",
+    ],
+    "Food & Drink": [
+        "Groceries",
+        "Dining Out",
+        "Fast Food",
+        "Coffee Shops",
+    ],
+    "Transportation": [
+        "Gasoline / Fuel",
+        "Public Transit",
+        "Rideshare",
+        "Car Insurance",
+        "Car Repairs & Maintenance",
+        "Oil Changes",
+        "Parking & Tolls",
+        "Vehicle Registration",
+    ],
+    "Health & Wellness": [
+        "Healthcare / Doctor Visits",
+        "Prescriptions",
+        "Dental",
+        "Vision",
+        "Fitness / Gym",
+        "Personal Care",
+        "Health Supplements",
+    ],
+    "Financial": [
+        "Debt Payments",
+        "Insurance",
+        "Taxes & Government Fees",
+        "Bank Fees",
+        "Investment Contributions",
+        "Retirement Contributions",
+    ],
+    "Lifestyle & Entertainment": [
+        "Subscriptions & Memberships",
+        "Entertainment",
+        "Clothing",
+        "Streaming Services",
+        "Hobbies & Interests",
+        "Sports Equipment",
+        "Photography",
+    ],
+    "Education & Work": [
+        "Courses / Training",
+        "Books",
+        "Work-related Tools",
+        "Office & Equipment",
+        "School Supplies",
+        "Conferences & Events",
+    ],
+    "Family & Pets": [
+        "Family Expenses",
+        "Child Support",
+        "Childcare",
+        "Family Activities",
+        "Baby Supplies",
+        "Allowances",
+        "Pets / Pet Supplies",
+    ],
+    "Gifts & Celebrations": [
+        "Gifts & Celebrations",
+        "Birthday Gifts",
+        "Donations",
+    ],
+    "Travel": [
+        "Travel & Vacation",
+        "Flights",
+        "Hotels / Lodging",
+        "Car Rentals",
+    ],
+    "Savings Goals": [
+        "Emergency Fund",
+        "Vacation Fund",
+        "New Car Fund",
+        "House Down Payment",
+        "Retirement Savings",
+        "Other Savings Goals",
+    ],
+    "Income": [
+        "Salary / Wages",
+        "Rental Income",
+        "Business / Contractor Income",
+        "Interest Earned",
+        "Dividends",
+        "Retirement / Pension",
+        "Government Benefits",
+        "Tax Refunds",
+        "Other Income",
+    ],
+}
+
 
 
 def _is_valid_category(category: str) -> bool:
@@ -1307,6 +1431,7 @@ def transaction_categories(
     - Primary categories (e.g., FOOD_AND_DRINK)
     - Plaid detailed categories (e.g., FOOD_AND_DRINK_FAST_FOOD)
     - The mapping of detailed categories to their primary categories
+    - Predefined OlliDash custom categories organized by group
 
     User-defined hierarchical categories (e.g., "Family > Child Support")
     are also valid but not listed here.
@@ -1318,6 +1443,7 @@ def transaction_categories(
     return {
         "categories": sorted(list(all_categories)),
         "detailedByPrimary": PLAID_DETAILED_CATEGORIES_BY_PRIMARY,
+        "customCategoriesByGroup": PREDEFINED_CUSTOM_CATEGORIES,
     }
 
 
@@ -1667,3 +1793,228 @@ def category_transactions(
 def months(user: AuthenticatedUser = Depends(get_dashboard_user)):
 
     return _read_dashboard_data(get_available_months, user)
+
+
+@app.post("/webhook/plaid")
+async def handle_plaid_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    """
+    Receive and verify Plaid webhook notifications.
+
+    Recognized webhook types and codes:
+    - webhook_type: TRANSACTIONS
+      webhook_code: SYNC_UPDATES_AVAILABLE
+
+    This endpoint:
+    1. Reads the raw request body
+    2. Extracts the JWT from the Plaid-Verification header
+    3. Retrieves or fetches Plaid's public verification key
+    4. Verifies the JWT signature using the public key
+    5. Validates the body hash
+    6. Dispatches to webhook sync coordinator (Phase 2C)
+    7. Returns a 202 Accepted response immediately
+
+    Phase 2C: Background Synchronization
+    After webhook verification and Item validation:
+    - If PLAID_WEBHOOK_AUTO_SYNC_ENABLED=true, schedules background sync
+    - Uses FastAPI BackgroundTasks (in-process, not durable)
+    - Returns 202 immediately (sync runs asynchronously)
+    - Logs all sync activity and errors
+    
+    IMPORTANT LIMITATIONS (Phase 2C):
+    - BackgroundTasks runs in-process only
+    - Tasks are lost if app crashes/restarts
+    - In-memory locks not safe for multiple workers
+    - Phase 2D will add durable queue for production
+
+    Request headers:
+        Plaid-Verification: JWT token for verification
+
+    Response:
+        202 Accepted: Webhook received and verified
+        400 Bad Request: Malformed webhook or missing header
+        401 Unauthorized: Invalid or missing signature
+        503 Service Unavailable: Verification keys unavailable
+
+    Webhook payload example:
+    {
+        "webhook_code": "SYNC_UPDATES_AVAILABLE",
+        "webhook_type": "TRANSACTIONS",
+        "item_id": "abc123def456",
+        "environment": "sandbox",
+        "new_transactions": 1,
+        "timestamp": "2027-01-01T00:00:00.000Z"
+    }
+    """
+    from app.settings import PLAID_WEBHOOK_AUTO_SYNC_ENABLED
+    
+    # Get raw request body
+    raw_body = await request.body()
+
+    # Get verification header (REQUIRED)
+    verification_header = request.headers.get("Plaid-Verification")
+    if not verification_header:
+        logger.warning("Webhook missing Plaid-Verification header")
+        raise HTTPException(
+            status_code=400,
+            detail="Missing Plaid-Verification header"
+        )
+
+    # In Phase 2B, we use empty verification_keys and rely on auto_fetch_keys=True
+    # to retrieve keys from Plaid on demand. The keys are cached after retrieval.
+    # This allows the webhook receiver to work without pre-populated keys.
+    verification_keys = {}
+
+    # Use the trusted server configuration for Plaid environment.
+    # This ensures webhook verification uses the correct public keys for signature validation.
+    webhook_environment = PLAID_ENV
+
+    try:
+        payload = verify_webhook_signature(
+            raw_body,
+            verification_header,
+            verification_keys,
+            environment=webhook_environment,
+            auto_fetch_keys=True,
+        )
+
+        logger.info(
+            "Plaid webhook received and verified",
+            extra={
+                "webhook_code": payload.get("webhook_code"),
+                "webhook_type": payload.get("webhook_type"),
+                "item_id": payload.get("item_id"),
+            }
+        )
+
+        # Phase 2B: Dispatch webhook to transaction sync system
+        try:
+            dispatch_result = dispatch_sync_updates_available(
+                payload,
+                verified_environment=webhook_environment,
+            )
+            
+            logger.info(
+                "Webhook dispatched to sync system",
+                extra={
+                    "dispatch_status": dispatch_result.get("status"),
+                    "item_id": dispatch_result.get("item_id"),
+                    "user_id": dispatch_result.get("user_id"),
+                    "reason": dispatch_result.get("reason", ""),
+                }
+            )
+            
+            # Phase 2C: Schedule background sync if dispatch was successful
+            if dispatch_result.get("status") == "prepared" and PLAID_WEBHOOK_AUTO_SYNC_ENABLED:
+                logger.info(
+                    "Scheduling background sync",
+                    extra={
+                        "user_id": dispatch_result.get("user_id"),
+                        "item_id": dispatch_result.get("item_id"),
+                        "environment": dispatch_result.get("environment"),
+                    }
+                )
+                # Schedule the background sync task
+                # IMPORTANT: This runs in-process and is lost on app restart (Phase 2C limitation)
+                background_tasks.add_task(
+                    execute_background_sync,
+                    user_id=dispatch_result.get("user_id"),
+                    item_id=dispatch_result.get("item_id"),
+                    environment=dispatch_result.get("environment"),
+                    webhook_payload=payload,
+                )
+            elif dispatch_result.get("status") == "prepared" and not PLAID_WEBHOOK_AUTO_SYNC_ENABLED:
+                logger.debug(
+                    "Background sync disabled (feature flag)",
+                    extra={
+                        "user_id": dispatch_result.get("user_id"),
+                        "item_id": dispatch_result.get("item_id"),
+                    }
+                )
+                
+        except (UserNotFoundError, ItemNotFoundError) as e:
+            # Item owner not found or Item not available
+            # This is not an error at this endpoint level—just log and acknowledge
+            logger.warning(
+                "Webhook dispatch failed: Item or user not found",
+                extra={
+                    "error": str(e),
+                    "item_id": payload.get("item_id"),
+                }
+            )
+        except SyncNotPreparedError as e:
+            # Sync could not be prepared (token unavailable, etc.)
+            # Still acknowledge the webhook
+            logger.warning(
+                "Webhook dispatch failed: Sync not prepared",
+                extra={
+                    "error": str(e),
+                    "item_id": payload.get("item_id"),
+                }
+            )
+        except WebhookDispatchError as e:
+            # Generic dispatch error
+            logger.error(
+                "Webhook dispatch error",
+                extra={
+                    "error": str(e),
+                    "item_id": payload.get("item_id"),
+                }
+            )
+
+        return JSONResponse(
+            status_code=202,
+            content={"status": "received", "webhook_code": payload.get("webhook_code")}
+        )
+
+    except WebhookSignatureInvalidError as e:
+        logger.warning(
+            "Webhook signature verification failed",
+            extra={"error": str(e)}
+        )
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing webhook signature"
+        )
+
+    except WebhookBodyHashMismatchError as e:
+        logger.warning(
+            "Webhook body hash mismatch",
+            extra={"error": str(e)}
+        )
+        raise HTTPException(
+            status_code=400,
+            detail="Webhook body hash mismatch"
+        )
+
+    except WebhookExpiredError as e:
+        logger.warning(
+            "Webhook JWT expired",
+            extra={"error": str(e)}
+        )
+        raise HTTPException(
+            status_code=401,
+            detail="Webhook signature has expired"
+        )
+
+    except WebhookVerificationError as e:
+        logger.error(
+            "Webhook verification failed",
+            extra={"error": str(e)}
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook verification failed"
+        )
+
+    except Exception as e:
+        logger.error(
+            "Unexpected error during webhook processing",
+            extra={"error": str(e), "error_type": type(e).__name__}
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Unexpected error processing webhook"
+        )

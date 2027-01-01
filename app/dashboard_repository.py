@@ -17,6 +17,7 @@ from app.database import (
     get_transactions_by_category as get_sqlite_transactions_by_category,
 )
 from app.auth import AuthenticatedUser
+from app.plaid_category_mappings import get_automatic_ollidash_category
 from app.settings import (
     DASHBOARD_DATA_SOURCE,
     DASHBOARD_PLAID_ENV,
@@ -41,9 +42,60 @@ _CENT = Decimal("0.01")
 _TRANSFER_CATEGORIES = {"TRANSFER_IN", "TRANSFER_OUT"}
 _REFUND_DESCRIPTION_HINT = re.compile(r"\b(refund|reversal|reversed)\b", re.IGNORECASE)
 
+# Mapping from Plaid primary categories to OlliDash parent groups for dashboard grouping
+# When a user does not have a custom category override, their transactions are grouped
+# under the OlliDash parent group instead of the Plaid primary category.
+_PLAID_TO_OLLIDASH_GROUP_MAP = {
+    "BANK_FEES": "Financial",
+    "ENTERTAINMENT": "Lifestyle & Entertainment",
+    "FOOD_AND_DRINK": "Food & Drink",
+    "GENERAL_MERCHANDISE": "Lifestyle & Entertainment",
+    "GENERAL_SERVICES": "Financial",
+    "GOVERNMENT_AND_NON_PROFIT": "Gifts & Celebrations",
+    "HOME_IMPROVEMENT": "Housing & Home",
+    "INCOME": "Income",
+    "LOAN_DISBURSEMENTS": "Financial",
+    "LOAN_PAYMENTS": "Financial",
+    "MEDICAL": "Health & Wellness",
+    "OTHER": "Lifestyle & Entertainment",
+    "PERSONAL_CARE": "Health & Wellness",
+    "RENT_AND_UTILITIES": "Housing & Home",
+    "TRANSFER_IN": "TRANSFER_IN",  # Transfers excluded from spending summaries
+    "TRANSFER_OUT": "TRANSFER_OUT",  # Transfers excluded from spending summaries
+    "TRANSPORTATION": "Transportation",
+    "TRAVEL": "Travel",
+    "Unknown": "Other",
+}
+
 
 class DashboardReadError(Exception):
     pass
+
+
+def _get_automatic_category(custom_category, plaid_detailed_category, plaid_primary_category):
+    """
+    Compute automatic OlliDash category for display.
+    
+    Display priority:
+    1. Manual custom_category (if set, return None to indicate no automatic mapping)
+    2. Automatic mapping from plaid_detailed_category or plaid_primary_category
+    3. None (let caller fall back to plaid_primary_category)
+    
+    Args:
+        custom_category: User's manual override or None
+        plaid_detailed_category: Plaid's detailed category code or None
+        plaid_primary_category: Plaid's primary category code or None
+    
+    Returns:
+        str in format "Group > Subcategory" if automatic mapping available, else None
+    """
+    # If user manually selected a category, don't return automatic (let caller use custom)
+    if custom_category:
+        return None
+    
+    # Compute automatic category from Plaid data
+    automatic = get_automatic_ollidash_category(plaid_detailed_category, plaid_primary_category)
+    return automatic
 
 
 def build_transaction_classification_preview(transaction):
@@ -72,6 +124,90 @@ def _rounded_amount(amount):
     return float(amount.quantize(_CENT, rounding=ROUND_HALF_UP))
 
 
+def _get_grouping_category(row):
+    """
+    Normalize a transaction's category to its OlliDash parent group for dashboard grouping.
+
+    For custom categories (e.g., "Transportation > Public Transit"), extracts the
+    parent group name ("Transportation").
+
+    For Plaid categories with no custom override, maps the Plaid primary category
+    to the appropriate OlliDash parent group.
+
+    This ensures transactions with and without overrides group under the same
+    dashboard heading while preserving the detailed category for transaction-level views.
+
+    Returns:
+        str: The parent group name for dashboard grouping (e.g., "Transportation", "Income")
+    """
+    custom_category = row.get("custom_category")
+    plaid_primary_category = row.get("category")
+
+    # If user has a custom category override, extract its parent group
+    if custom_category and ">" in custom_category:
+        # Format: "Parent Group > Subcategory"
+        parent_group = custom_category.split(">")[0].strip()
+        return parent_group
+
+    # If custom category is set but has no >, check if it's a Plaid category
+    if custom_category:
+        # If it's a Plaid category, map it
+        if custom_category in _PLAID_TO_OLLIDASH_GROUP_MAP:
+            return _PLAID_TO_OLLIDASH_GROUP_MAP[custom_category]
+        # Otherwise, return it as-is (custom category that doesn't match mapping)
+        return custom_category
+
+    # No custom category: map Plaid primary category to OlliDash group
+    if plaid_primary_category and plaid_primary_category in _PLAID_TO_OLLIDASH_GROUP_MAP:
+        return _PLAID_TO_OLLIDASH_GROUP_MAP[plaid_primary_category]
+
+    # Fallback: use Plaid primary as-is if unmapped
+    return plaid_primary_category or "Unknown"
+
+
+def _transaction_matches_grouping_category(row, grouping_category):
+    """
+    Check if a transaction belongs to a grouping category.
+    
+    This is used for category drill-down to match transactions by their grouping
+    category (the displayed parent group) rather than exact category match.
+    
+    For example, grouping_category="Transportation" matches:
+    - Plaid category "TRANSPORTATION"
+    - Custom category "Transportation > Public Transit"
+    - Custom category "Transportation > Gasoline / Fuel"
+    
+    Also accepts Plaid primary categories:
+    - grouping_category="TRANSPORTATION" matches the same transactions
+    
+    Args:
+        row: Transaction row (dict or tuple) with category, custom_category, etc.
+        grouping_category: The grouping category to match, either:
+            - OlliDash parent group (e.g., "Transportation")
+            - Plaid primary category (e.g., "TRANSPORTATION")
+    
+    Returns:
+        bool: True if the transaction belongs to this grouping category
+    """
+    # Convert row to dict if it's a tuple
+    if isinstance(row, tuple):
+        # Tuple format varies, so we need to know the schema
+        # For now, assume it won't be called with tuples
+        return False
+    
+    # Use the grouping function to normalize this transaction
+    transaction_grouping = _get_grouping_category(row)
+    
+    # Normalize the requested grouping_category to handle both
+    # OlliDash parent groups (e.g., "Transportation") and
+    # Plaid primary categories (e.g., "TRANSPORTATION")
+    normalized_grouping_category = grouping_category
+    if grouping_category in _PLAID_TO_OLLIDASH_GROUP_MAP:
+        normalized_grouping_category = _PLAID_TO_OLLIDASH_GROUP_MAP[grouping_category]
+    
+    return transaction_grouping == normalized_grouping_category
+
+
 def _get_effective_type(row):
     """
     Determine the effective transaction type for spending calculations.
@@ -93,8 +229,11 @@ def _get_effective_type(row):
     if category in _TRANSFER_CATEGORIES:
         return "transfer"
 
-    # Income category is special - check for INCOME prefix or exact match
-    if category == "INCOME" or (isinstance(category, str) and category.startswith("INCOME_")):
+    # Income category is special - check for INCOME prefix, exact match, or OlliDash Income group
+    if (category == "INCOME" 
+        or (isinstance(category, str) and category.startswith("INCOME_"))
+        or category == "Income"
+        or (isinstance(category, str) and category.startswith("Income >"))):
         return "income"
 
     # Payments
@@ -144,12 +283,18 @@ def _summarize_finances(rows):
 
         amount = Decimal(str(amount))
 
-        # Compute effective category: custom > detailed > primary > fallback
-        effective_category = custom_category or plaid_detailed_category or plaid_primary_category or plaid_category or "Unknown"
-
         # Skip zero amounts
         if amount == 0:
             continue
+
+        # Normalize category for grouping: map Plaid and custom categories to OlliDash parent groups
+        # This ensures transactions are grouped under consistent parent headings, regardless of
+        # whether they have custom category overrides
+        row_dict = {
+            "category": plaid_primary_category or plaid_category,
+            "custom_category": custom_category,
+        }
+        grouping_category = _get_grouping_category(row_dict)
 
         # Get effective type (custom override or computed)
         # For dict rows, pass as-is; for tuple rows, convert to dict
@@ -172,7 +317,7 @@ def _summarize_finances(rows):
             continue
 
         category_totals = categories.setdefault(
-            effective_category,
+            grouping_category,
             {
                 "income": Decimal("0"),
                 "expenses": Decimal("0"),
@@ -195,6 +340,7 @@ def _summarize_finances(rows):
             expense_amount = abs(amount)
             expenses += expense_amount
             category_totals["expenses"] += expense_amount
+
 
     category_results = []
     for category, amounts in sorted(categories.items()):
@@ -338,7 +484,7 @@ def get_supabase_transactions_by_category(
     rows = _fetch_supabase_transactions(
         user_id,
         access_token,
-        "merchant,amount,transaction_date,category,custom_category",
+        "merchant,amount,transaction_date,category,custom_category,custom_type",
         month=month,
         order_by_date=True,
     )
@@ -349,7 +495,8 @@ def get_supabase_transactions_by_category(
             row.get("transaction_date"),
         )
         for row in rows
-        if (row.get("custom_category") or row.get("category")) == category
+        if _transaction_matches_grouping_category(row, category)
+        and _get_effective_type(row) not in {"payment", "transfer"}
     ]
 
 
@@ -537,7 +684,7 @@ def get_monthly_transactions(user: AuthenticatedUser, month):
                 "date": row[4],
                 "plaid_category": row[5],
                 "custom_category": row[6],
-                "category": row[6] or row[5],
+                "category": row[6] or _get_automatic_category(row[6], row[8], row[7]) or row[5],
                 "plaid_primary_category": row[7],
                 "plaid_detailed_category": row[8],
                 "custom_type": row[9],
@@ -576,7 +723,7 @@ def get_monthly_transaction_context(user: AuthenticatedUser, month):
                 "custom_category": row[5],
                 "plaid_primary_category": row[6],
                 "plaid_detailed_category": row[7],
-                "display_category": row[5] or row[4] or "Unknown",
+                "display_category": row[5] or _get_automatic_category(row[5], row[7], row[6]) or row[4] or "Unknown",
                 "transaction_currency_code": row[8],
                 "pending": bool(row[9]) if row[9] is not None else None,
                 "account_id": row[10],

@@ -70,6 +70,8 @@ PLAID_WEBHOOK_AUTO_SYNC_ENABLED = (
     os.getenv("PLAID_WEBHOOK_AUTO_SYNC_ENABLED", "").strip().lower() == "true"
 )
 
+PLAID_WEBHOOK_URL = os.getenv("PLAID_WEBHOOK_URL", "").strip()
+
 # Webhook verification keys storage strategy:
 # In Phase 1: test keys only (hardcoded in webhook endpoint)
 # In Phase 2: retrieve from Plaid API with caching

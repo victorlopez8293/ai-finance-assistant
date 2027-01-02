@@ -9,7 +9,12 @@ from uuid import UUID, uuid4
 
 from plaid.exceptions import ApiException
 from pydantic import BaseModel, StrictBool
-from urllib3.exceptions import HTTPError as Urllib3Error
+from urllib3.exceptions import (
+    HTTPError as Urllib3Error,
+    ConnectionError as Urllib3ConnectionError,
+    TimeoutError as Urllib3TimeoutError,
+    MaxRetryError as Urllib3MaxRetryError,
+)
 import jwt
 
 from app.webhook_verification import (
@@ -79,6 +84,7 @@ from app.settings import (
     PLAID_ENV,
     PLAID_SYNC_REVISIONS_ENABLED,
     PLAID_SYNC_TOMBSTONES_ENABLED,
+    PLAID_WEBHOOK_URL,
     SUPABASE_ANON_KEY,
     SUPABASE_URL,
 )
@@ -112,6 +118,7 @@ from app.plaid_client import (
     get_item_metadata,
     get_transactions,
     create_update_link_token,
+    item_webhook_update,
     remove_item,
 )
 from app.sqlite_replication import ReplicationError, reconcile_sqlite
@@ -776,7 +783,7 @@ def supabase_status():
 
 @app.get("/create-link-token")
 def link_token(user: AuthenticatedUser = Depends(get_current_user)):
-    return _call_plaid(create_link_token, user.user_id, PLAID_ENV)
+    return _call_plaid(create_link_token, user.user_id, PLAID_ENV, PLAID_WEBHOOK_URL)
 
 
 @app.post("/exchange-public-token")
@@ -1207,6 +1214,60 @@ def sync_plaid_item(
     }
 
 
+@app.post("/plaid-items/{item_id}/register-webhook")
+def register_item_webhook(
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Register or update webhook URL for an existing Plaid Item."""
+    if not PLAID_WEBHOOK_URL:
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook URL is not configured on this server.",
+        )
+    
+    item = _get_user_plaid_item(
+        user.user_id,
+        item_id,
+        allowed_statuses=("active",),
+    )
+    
+    # Validate that the Item's environment matches the server's configured PLAID_ENV
+    # Webhooks must be registered for Items in the same environment where they will
+    # receive events. Mismatches prevent webhook delivery failures.
+    item_environment = item.get("environment", "").lower()
+    server_environment = PLAID_ENV.lower()
+    
+    if item_environment != server_environment:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Item environment '{item_environment}' does not match "
+                f"server environment '{server_environment}'. "
+                f"Webhook registration requires matching environments."
+            ),
+        )
+    
+    try:
+        result = _call_plaid(
+            item_webhook_update,
+            item["access_token"],
+            PLAID_WEBHOOK_URL,
+            item["environment"],
+        )
+        return {
+            "item_id": item_id,
+            "status": "webhook_registered",
+            "webhook": result.get("item", {}).get("webhook"),
+        }
+    except (ApiException, Urllib3ConnectionError, Urllib3TimeoutError, Urllib3MaxRetryError, Urllib3Error) as error:
+        # All transport-level failures wrapped by Plaid SDK or urllib3
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid could not register the webhook for this Item.",
+        ) from error
+
+
 @app.delete("/plaid-items/{item_id}")
 def disconnect_plaid_item(
     item_id: str,
@@ -1297,6 +1358,7 @@ def reconnect_link_token(
             user.user_id,
             item["access_token"],
             item["environment"],
+            PLAID_WEBHOOK_URL,
         )
     except ApiException as error:
         raise HTTPException(
@@ -1310,7 +1372,7 @@ def reconnect_complete(
     item_id: str,
     user: AuthenticatedUser = Depends(get_current_user),
 ):
-    _get_user_plaid_item(
+    item = _get_user_plaid_item(
         user.user_id,
         item_id,
         allowed_statuses=("reauth_required",),
@@ -1322,6 +1384,27 @@ def reconnect_complete(
             status_code=503,
             detail="The reconnected institution status could not be updated.",
         ) from error
+    
+    # Register webhook if one is configured and the Item environment matches the server
+    if PLAID_WEBHOOK_URL:
+        item_environment = item.get("environment", "").lower()
+        server_environment = PLAID_ENV.lower()
+        
+        if item_environment == server_environment:
+            try:
+                _call_plaid(
+                    item_webhook_update,
+                    item["access_token"],
+                    PLAID_WEBHOOK_URL,
+                    item["environment"],
+                )
+            except (ApiException, Urllib3ConnectionError, Urllib3TimeoutError, Urllib3MaxRetryError, Urllib3Error) as error:
+                # All transport-level failures wrapped by Plaid SDK or urllib3
+                # Log with generic message and don't block the reconnection
+                logger.warning(
+                    f"Could not register webhook for Item {item_id}: {type(error).__name__}"
+                )
+    
     imported = simple_transactions(item_id=item_id, user=user)
     return {
         "imported_count": len(imported),

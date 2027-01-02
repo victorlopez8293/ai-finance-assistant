@@ -11,6 +11,7 @@ from plaid.model.accounts_get_request import AccountsGetRequest
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 from plaid.model.item_get_request import ItemGetRequest
 from plaid.model.item_remove_request import ItemRemoveRequest
+from plaid.model.item_webhook_update_request import ItemWebhookUpdateRequest
 from plaid.model.institutions_get_by_id_request import InstitutionsGetByIdRequest
 from plaid.model.institutions_get_by_id_request_options import InstitutionsGetByIdRequestOptions
 
@@ -71,7 +72,7 @@ def get_plaid_client(environment):
     return plaid_api.PlaidApi(ApiClient(configuration))
 
 
-def create_link_token(client_user_id, environment="sandbox"):
+def create_link_token(client_user_id, environment="sandbox", webhook_url=None):
 
     request = LinkTokenCreateRequest(
         user={"client_user_id": client_user_id},
@@ -80,13 +81,16 @@ def create_link_token(client_user_id, environment="sandbox"):
         country_codes=[CountryCode("US")],
         language="en"
     )
+    
+    if webhook_url:
+        request.webhook = webhook_url
 
     response = get_plaid_client(environment).link_token_create(request)
 
     return response.to_dict()
 
 
-def create_update_link_token(client_user_id, access_token, environment="sandbox"):
+def create_update_link_token(client_user_id, access_token, environment="sandbox", webhook_url=None):
     request = LinkTokenCreateRequest(
         user={"client_user_id": client_user_id},
         client_name="AI Finance Assistant",
@@ -94,6 +98,10 @@ def create_update_link_token(client_user_id, access_token, environment="sandbox"
         country_codes=[CountryCode("US")],
         language="en",
     )
+    
+    if webhook_url:
+        request.webhook = webhook_url
+    
     response = get_plaid_client(environment).link_token_create(request)
     return response.to_dict()
 
@@ -171,4 +179,15 @@ def get_transactions(access_token, environment="sandbox", cursor=None):
 
     response = get_plaid_client(environment).transactions_sync(request)
 
+    return response.to_dict()
+
+
+def item_webhook_update(access_token, webhook_url, environment="sandbox"):
+    """Register or update webhook URL for a Plaid Item."""
+    request = ItemWebhookUpdateRequest(
+        access_token=access_token,
+        webhook=webhook_url
+    )
+    
+    response = get_plaid_client(environment).item_webhook_update(request)
     return response.to_dict()

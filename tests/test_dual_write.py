@@ -193,6 +193,8 @@ class DualWriteTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 503)
         self.assertIn("could not be committed", raised.exception.detail)
 
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://example.com/webhook/plaid")
     def test_create_link_token_uses_authenticated_user_id(self):
         with patch.object(
             main,
@@ -202,7 +204,7 @@ class DualWriteTests(unittest.TestCase):
             response = main.link_token(USER)
 
         self.assertEqual(response, {"link_token": "short-lived-link-token"})
-        create_token.assert_called_once_with(USER_ID, "sandbox")
+        create_token.assert_called_once_with(USER_ID, "sandbox", "https://example.com/webhook/plaid")
 
     def test_plaid_link_and_item_routes_require_authentication(self):
         client = TestClient(main.app)
@@ -420,6 +422,7 @@ class DualWriteTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides.pop(main.get_current_user, None)
 
+    @patch("app.main.PLAID_ENV", "sandbox")
     def test_public_token_exchange_stores_item_without_returning_access_token(self):
         client = TestClient(main.app)
         main.app.dependency_overrides[main.get_current_user] = lambda: USER
@@ -476,6 +479,7 @@ class DualWriteTests(unittest.TestCase):
             "Sandbox Bank",
         )
 
+    @patch("app.main.PLAID_ENV", "sandbox")
     def test_duplicate_account_connection_is_revoked_and_not_stored(self):
         client = TestClient(main.app)
         main.app.dependency_overrides[main.get_current_user] = lambda: USER

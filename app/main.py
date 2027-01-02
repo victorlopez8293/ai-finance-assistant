@@ -1227,6 +1227,22 @@ def register_item_webhook(
         allowed_statuses=("active",),
     )
     
+    # Validate that the Item's environment matches the server's configured PLAID_ENV
+    # Webhooks must be registered for Items in the same environment where they will
+    # receive events. Mismatches prevent webhook delivery failures.
+    item_environment = item.get("environment", "").lower()
+    server_environment = PLAID_ENV.lower()
+    
+    if item_environment != server_environment:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Item environment '{item_environment}' does not match "
+                f"server environment '{server_environment}'. "
+                f"Webhook registration requires matching environments."
+            ),
+        )
+    
     try:
         result = _call_plaid(
             item_webhook_update,

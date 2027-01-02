@@ -9,7 +9,12 @@ from uuid import UUID, uuid4
 
 from plaid.exceptions import ApiException
 from pydantic import BaseModel, StrictBool
-from urllib3.exceptions import HTTPError as Urllib3Error
+from urllib3.exceptions import (
+    HTTPError as Urllib3Error,
+    ConnectionError as Urllib3ConnectionError,
+    TimeoutError as Urllib3TimeoutError,
+    MaxRetryError as Urllib3MaxRetryError,
+)
 import jwt
 
 from app.webhook_verification import (
@@ -1255,7 +1260,8 @@ def register_item_webhook(
             "status": "webhook_registered",
             "webhook": result.get("item", {}).get("webhook"),
         }
-    except ApiException as error:
+    except (ApiException, Urllib3ConnectionError, Urllib3TimeoutError, Urllib3MaxRetryError, Urllib3Error) as error:
+        # All transport-level failures wrapped by Plaid SDK or urllib3
         raise HTTPException(
             status_code=502,
             detail="Plaid could not register the webhook for this Item.",
@@ -1392,10 +1398,11 @@ def reconnect_complete(
                     PLAID_WEBHOOK_URL,
                     item["environment"],
                 )
-            except ApiException as error:
-                # Log the webhook registration failure but don't block the reconnection
+            except (ApiException, Urllib3ConnectionError, Urllib3TimeoutError, Urllib3MaxRetryError, Urllib3Error) as error:
+                # All transport-level failures wrapped by Plaid SDK or urllib3
+                # Log with generic message and don't block the reconnection
                 logger.warning(
-                    f"Failed to register webhook for reconnected Item {item_id}: {error}"
+                    f"Could not register webhook for Item {item_id}: {type(error).__name__}"
                 )
     
     imported = simple_transactions(item_id=item_id, user=user)

@@ -756,27 +756,27 @@ class WebhookEndpointHTTPTests(unittest.TestCase):
     @patch("app.main.PLAID_ENV", "sandbox")
     @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
     @patch("app.main.get_plaid_item")
-    def test_register_webhook_returns_http_404_for_inactive_items(
+    def test_register_webhook_returns_http_409_for_inactive_items(
         self,
         mock_get_plaid_item,
     ):
-        """Inactive Items should return HTTP 404."""
+        """Inactive Items should return HTTP 409 (Conflict - token unavailable)."""
         from fastapi.testclient import TestClient
         from app import main
         
         mock_user = SimpleNamespace(user_id="test-user-id")
         
-        # Simulate item not found because it's not active
-        from app.plaid_item_store import PlaidItemNotFoundError
-        mock_get_plaid_item.side_effect = PlaidItemNotFoundError("Item is not in active status")
+        # Simulate inactive item (token unavailable)
+        from app.plaid_item_store import PlaidItemTokenUnavailableError
+        mock_get_plaid_item.side_effect = PlaidItemTokenUnavailableError("The linked Plaid Item must be reconnected.")
         
         client = TestClient(main.app)
         main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
         try:
             response = client.post("/plaid-items/inactive-item-id/register-webhook")
         
-            # Should return 404 Not Found
-            self.assertEqual(response.status_code, 404)
+            # Should return 409 Conflict - token unavailable
+            self.assertEqual(response.status_code, 409)
         finally:
             main.app.dependency_overrides.pop(main.get_current_user, None)
     
@@ -846,6 +846,127 @@ class WebhookEndpointHTTPTests(unittest.TestCase):
             self.assertEqual(response.status_code, 502)
             data = response.json()
             self.assertIn("plaid", data["detail"].lower())
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main._call_plaid")
+    def test_register_webhook_returns_http_502_on_connection_failure(
+        self,
+        mock_call_plaid,
+        mock_get_item,
+    ):
+        """Connection failure should return HTTP 502."""
+        from fastapi.testclient import TestClient
+        from app import main
+        from urllib3.exceptions import ConnectionError as Urllib3ConnectionError
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate urllib3 connection failure
+        mock_call_plaid.side_effect = Urllib3ConnectionError("Failed to resolve host")
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 502 Bad Gateway
+            self.assertEqual(response.status_code, 502)
+            data = response.json()
+            self.assertIn("could not register", data["detail"].lower())
+            # Verify no access_token in response
+            self.assertNotIn("access_token", str(response.content))
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main._call_plaid")
+    def test_register_webhook_returns_http_502_on_timeout(
+        self,
+        mock_call_plaid,
+        mock_get_item,
+    ):
+        """Network timeout should return HTTP 502."""
+        from fastapi.testclient import TestClient
+        from app import main
+        from urllib3.exceptions import TimeoutError as Urllib3TimeoutError
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate urllib3 timeout failure
+        mock_call_plaid.side_effect = Urllib3TimeoutError("Connection timed out")
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 502 Bad Gateway
+            self.assertEqual(response.status_code, 502)
+            data = response.json()
+            self.assertIn("could not register", data["detail"].lower())
+            # Verify no access_token in response
+            self.assertNotIn("access_token", str(response.content))
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main._call_plaid")
+    def test_register_webhook_returns_http_502_on_max_retry_error(
+        self,
+        mock_call_plaid,
+        mock_get_item,
+    ):
+        """Max retry error should return HTTP 502."""
+        from fastapi.testclient import TestClient
+        from app import main
+        from urllib3.exceptions import MaxRetryError as Urllib3MaxRetryError
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate urllib3 max retry error
+        mock_call_plaid.side_effect = Urllib3MaxRetryError(
+            pool=None,
+            url="https://api.plaid.com/...",
+            reason=Exception("Max retries exceeded")
+        )
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 502 Bad Gateway
+            self.assertEqual(response.status_code, 502)
+            data = response.json()
+            self.assertIn("could not register", data["detail"].lower())
+            # Verify no access_token in response
+            self.assertNotIn("access_token", str(response.content))
         finally:
             main.app.dependency_overrides.pop(main.get_current_user, None)
     
@@ -994,6 +1115,147 @@ class ReconnectionWebhookRegistrationTests(unittest.TestCase):
         
         # Verify transactions were still imported
         self.assertEqual(result["imported_count"], 1)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.get_current_user")
+    def test_reconnect_continues_on_connection_failure(
+        self,
+        mock_get_user,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Reconnection should succeed even if webhook registration fails with connection error."""
+        from app.main import reconnect_complete
+        from urllib3.exceptions import ConnectionError as Urllib3ConnectionError
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate connection failure
+        mock_call_plaid.side_effect = Urllib3ConnectionError("Failed to resolve host")
+        mock_simple_tx.return_value = [{"transaction_id": "tx-1"}]
+        
+        # Call reconnect_complete - should NOT raise
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify status was updated
+        mock_mark_reconnected.assert_called_once()
+        
+        # Verify webhook update was attempted
+        mock_call_plaid.assert_called_once()
+        
+        # Verify transactions were still imported despite webhook failure
+        self.assertEqual(result["imported_count"], 1)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.get_current_user")
+    def test_reconnect_continues_on_timeout_error(
+        self,
+        mock_get_user,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Reconnection should succeed even if webhook registration times out."""
+        from app.main import reconnect_complete
+        from urllib3.exceptions import TimeoutError as Urllib3TimeoutError
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate timeout failure
+        mock_call_plaid.side_effect = Urllib3TimeoutError("Connection timed out")
+        mock_simple_tx.return_value = [{"transaction_id": "tx-1"}]
+        
+        # Call reconnect_complete - should NOT raise
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify status was updated
+        mock_mark_reconnected.assert_called_once()
+        
+        # Verify webhook update was attempted
+        mock_call_plaid.assert_called_once()
+        
+        # Verify transactions were still imported despite webhook failure
+        self.assertEqual(result["imported_count"], 1)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.logger")
+    @patch("app.main.get_current_user")
+    def test_reconnect_logs_generic_warning_on_transport_failure(
+        self,
+        mock_get_user,
+        mock_logger,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Reconnection should log generic warning without exposing credentials."""
+        from app.main import reconnect_complete
+        from urllib3.exceptions import ConnectionError as Urllib3ConnectionError
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate connection failure
+        mock_call_plaid.side_effect = Urllib3ConnectionError("Failed to resolve host")
+        mock_simple_tx.return_value = []
+        
+        # Call reconnect_complete
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify warning was logged
+        mock_logger.warning.assert_called_once()
+        log_msg = mock_logger.warning.call_args[0][0]
+        
+        # Verify log message contains item_id but not access_token
+        self.assertIn("test-item-id", log_msg)
+        self.assertNotIn("access_token", log_msg)
+        self.assertNotIn("test-access-token", log_msg)
+        
+        # Verify exception type is logged generically
+        # Note: urllib3.exceptions.ConnectionError is actually ProtocolError
+        self.assertIn("ProtocolError", log_msg)
+        
+        # Verify transactions were still imported
+        self.assertEqual(result["imported_count"], 0)
     
     @patch("app.main.PLAID_ENV", "sandbox")
     @patch("app.main.PLAID_WEBHOOK_URL", "")

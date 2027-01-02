@@ -79,6 +79,7 @@ from app.settings import (
     PLAID_ENV,
     PLAID_SYNC_REVISIONS_ENABLED,
     PLAID_SYNC_TOMBSTONES_ENABLED,
+    PLAID_WEBHOOK_URL,
     SUPABASE_ANON_KEY,
     SUPABASE_URL,
 )
@@ -112,6 +113,7 @@ from app.plaid_client import (
     get_item_metadata,
     get_transactions,
     create_update_link_token,
+    item_webhook_update,
     remove_item,
 )
 from app.sqlite_replication import ReplicationError, reconcile_sqlite
@@ -776,7 +778,7 @@ def supabase_status():
 
 @app.get("/create-link-token")
 def link_token(user: AuthenticatedUser = Depends(get_current_user)):
-    return _call_plaid(create_link_token, user.user_id, PLAID_ENV)
+    return _call_plaid(create_link_token, user.user_id, PLAID_ENV, PLAID_WEBHOOK_URL)
 
 
 @app.post("/exchange-public-token")
@@ -1207,6 +1209,43 @@ def sync_plaid_item(
     }
 
 
+@app.post("/plaid-items/{item_id}/register-webhook")
+def register_item_webhook(
+    item_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Register or update webhook URL for an existing Plaid Item."""
+    if not PLAID_WEBHOOK_URL:
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook URL is not configured on this server.",
+        )
+    
+    item = _get_user_plaid_item(
+        user.user_id,
+        item_id,
+        allowed_statuses=("active",),
+    )
+    
+    try:
+        result = _call_plaid(
+            item_webhook_update,
+            item["access_token"],
+            PLAID_WEBHOOK_URL,
+            item["environment"],
+        )
+        return {
+            "item_id": item_id,
+            "status": "webhook_registered",
+            "webhook": result.get("item", {}).get("webhook"),
+        }
+    except ApiException as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Plaid could not register the webhook for this Item.",
+        ) from error
+
+
 @app.delete("/plaid-items/{item_id}")
 def disconnect_plaid_item(
     item_id: str,
@@ -1297,6 +1336,7 @@ def reconnect_link_token(
             user.user_id,
             item["access_token"],
             item["environment"],
+            PLAID_WEBHOOK_URL,
         )
     except ApiException as error:
         raise HTTPException(

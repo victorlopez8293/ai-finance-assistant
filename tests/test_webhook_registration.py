@@ -622,5 +622,420 @@ class WebhookPersistenceTests(unittest.TestCase):
         self.assertFalse(client.transactions_sync.called)
 
 
+class WebhookEndpointHTTPTests(unittest.TestCase):
+    """Test webhook registration endpoint via HTTP (TestClient)."""
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main._call_plaid")
+    def test_register_webhook_returns_http_200_on_success(
+        self,
+        mock_call_plaid,
+        mock_get_item,
+    ):
+        """Successful webhook registration should return HTTP 200."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        mock_call_plaid.return_value = {"item": {"webhook": "https://ollidash.onrender.com/webhook/plaid"}}
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 200 with success response
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertEqual(data["status"], "webhook_registered")
+            self.assertEqual(data["item_id"], "test-item-id")
+            self.assertEqual(data["webhook"], "https://ollidash.onrender.com/webhook/plaid")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main._call_plaid")
+    def test_register_webhook_passes_correct_arguments_to_plaid(
+        self,
+        mock_call_plaid,
+        mock_get_item,
+    ):
+        """Webhook registration should pass correct arguments to Plaid."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "correct-access-token",
+            "environment": "sandbox",
+        }
+        
+        mock_call_plaid.return_value = {"item": {"webhook": "https://ollidash.onrender.com/webhook/plaid"}}
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Verify correct arguments were passed to _call_plaid
+            self.assertTrue(mock_call_plaid.called)
+            call_args = mock_call_plaid.call_args
+            # First arg should be item_webhook_update function
+            self.assertEqual(call_args[0][0].__name__, "item_webhook_update")
+            # Second arg should be access token
+            self.assertEqual(call_args[0][1], "correct-access-token")
+            # Third arg should be webhook URL
+            self.assertEqual(call_args[0][2], "https://ollidash.onrender.com/webhook/plaid")
+            # Fourth arg should be environment
+            self.assertEqual(call_args[0][3], "sandbox")
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_WEBHOOK_URL", "")
+    def test_register_webhook_returns_http_503_when_url_not_configured(
+        self,
+    ):
+        """Missing PLAID_WEBHOOK_URL should return HTTP 503."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 503 Service Unavailable
+            self.assertEqual(response.status_code, 503)
+            data = response.json()
+            self.assertIn("not configured", data["detail"].lower())
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main.get_plaid_item")
+    def test_register_webhook_returns_http_404_for_wrong_item_ownership(
+        self,
+        mock_get_plaid_item,
+    ):
+        """Wrong Item ownership should return HTTP 404."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        # Simulate item not found for this user
+        from app.plaid_item_store import PlaidItemNotFoundError
+        mock_get_plaid_item.side_effect = PlaidItemNotFoundError("Item not found for this user")
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/wrong-item-id/register-webhook")
+        
+            # Should return 404 Not Found
+            self.assertEqual(response.status_code, 404)
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main.get_plaid_item")
+    def test_register_webhook_returns_http_404_for_inactive_items(
+        self,
+        mock_get_plaid_item,
+    ):
+        """Inactive Items should return HTTP 404."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        # Simulate item not found because it's not active
+        from app.plaid_item_store import PlaidItemNotFoundError
+        mock_get_plaid_item.side_effect = PlaidItemNotFoundError("Item is not in active status")
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/inactive-item-id/register-webhook")
+        
+            # Should return 404 Not Found
+            self.assertEqual(response.status_code, 404)
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    def test_register_webhook_returns_http_400_for_environment_mismatch(
+        self,
+        mock_get_item,
+    ):
+        """Environment mismatch should return HTTP 400."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        # Item in production but server is sandbox
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "production",
+        }
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 400 Bad Request
+            self.assertEqual(response.status_code, 400)
+            data = response.json()
+            self.assertIn("does not match", data["detail"].lower())
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main._call_plaid")
+    def test_register_webhook_returns_http_502_on_plaid_api_failure(
+        self,
+        mock_call_plaid,
+        mock_get_item,
+    ):
+        """Plaid API failure should return HTTP 502."""
+        from fastapi.testclient import TestClient
+        from app import main
+        from plaid.exceptions import ApiException
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate Plaid API failure
+        mock_call_plaid.side_effect = ApiException(status=500, reason="Plaid API Error")
+        
+        client = TestClient(main.app)
+        main.app.dependency_overrides[main.get_current_user] = lambda: mock_user
+        try:
+            response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+            # Should return 502 Bad Gateway
+            self.assertEqual(response.status_code, 502)
+            data = response.json()
+            self.assertIn("plaid", data["detail"].lower())
+        finally:
+            main.app.dependency_overrides.pop(main.get_current_user, None)
+    
+    def test_register_webhook_requires_authentication(self):
+        """Missing authentication should return HTTP 401."""
+        from fastapi.testclient import TestClient
+        from app import main
+        
+        client = TestClient(main.app)
+        response = client.post("/plaid-items/test-item-id/register-webhook")
+        
+        # Should return 401 Unauthorized
+        self.assertEqual(response.status_code, 401)
+
+
+class ReconnectionWebhookRegistrationTests(unittest.TestCase):
+    """Test webhook registration during Item reconnection."""
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.get_current_user")
+    def test_reconnect_complete_registers_webhook_when_configured(
+        self,
+        mock_get_user,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Webhook should be registered when reconnection completes."""
+        from app.main import reconnect_complete
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        mock_call_plaid.return_value = {"item": {"webhook": "https://ollidash.onrender.com/webhook/plaid"}}
+        mock_simple_tx.return_value = []
+        
+        # Call reconnect_complete
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify status was updated
+        mock_mark_reconnected.assert_called_once_with("test-user-id", "test-item-id")
+        
+        # Verify webhook was registered (item_webhook_update is called via _call_plaid)
+        self.assertTrue(mock_call_plaid.called)
+        # Check that it was called with item_webhook_update
+        call_args = mock_call_plaid.call_args
+        self.assertEqual(call_args[0][0].__name__, "item_webhook_update")
+        
+        # Verify transactions were imported
+        self.assertEqual(result["imported_count"], 0)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.get_current_user")
+    def test_reconnect_complete_skips_webhook_on_environment_mismatch(
+        self,
+        mock_get_user,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Webhook registration should be skipped when environments don't match."""
+        from app.main import reconnect_complete
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        # Item in production but server is sandbox
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "production",
+        }
+        
+        mock_simple_tx.return_value = []
+        
+        # Call reconnect_complete
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify status was updated
+        mock_mark_reconnected.assert_called_once()
+        
+        # Verify webhook was NOT registered (environment mismatch)
+        mock_call_plaid.assert_not_called()
+        
+        # Verify transactions were still imported
+        self.assertEqual(result["imported_count"], 0)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://ollidash.onrender.com/webhook/plaid")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.get_current_user")
+    def test_reconnect_complete_continues_on_webhook_registration_failure(
+        self,
+        mock_get_user,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Reconnection should succeed even if webhook registration fails."""
+        from app.main import reconnect_complete
+        from plaid.exceptions import ApiException
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        # Simulate webhook registration failure
+        mock_call_plaid.side_effect = ApiException(status=500, reason="Webhook registration failed")
+        mock_simple_tx.return_value = [{"transaction_id": "tx-1"}]
+        
+        # Call reconnect_complete - should NOT raise
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify status was updated
+        mock_mark_reconnected.assert_called_once()
+        
+        # Verify webhook update was attempted
+        mock_call_plaid.assert_called_once()
+        
+        # Verify transactions were still imported
+        self.assertEqual(result["imported_count"], 1)
+    
+    @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "")
+    @patch("app.main._get_user_plaid_item")
+    @patch("app.main.mark_plaid_item_reconnected")
+    @patch("app.main._call_plaid")
+    @patch("app.main.simple_transactions")
+    @patch("app.main.get_current_user")
+    def test_reconnect_complete_skips_webhook_when_url_not_configured(
+        self,
+        mock_get_user,
+        mock_simple_tx,
+        mock_call_plaid,
+        mock_mark_reconnected,
+        mock_get_item,
+    ):
+        """Webhook registration should be skipped when URL is not configured."""
+        from app.main import reconnect_complete
+        
+        mock_user = SimpleNamespace(user_id="test-user-id")
+        mock_get_user.return_value = mock_user
+        
+        mock_get_item.return_value = {
+            "id": "test-item-id",
+            "access_token": "test-access-token",
+            "environment": "sandbox",
+        }
+        
+        mock_simple_tx.return_value = []
+        
+        # Call reconnect_complete
+        result = reconnect_complete("test-item-id", mock_user)
+        
+        # Verify status was updated
+        mock_mark_reconnected.assert_called_once()
+        
+        # Verify webhook was NOT registered (URL not configured)
+        mock_call_plaid.assert_not_called()
+        
+        # Verify transactions were still imported
+        self.assertEqual(result["imported_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

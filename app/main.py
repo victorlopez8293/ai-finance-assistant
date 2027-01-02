@@ -1366,7 +1366,7 @@ def reconnect_complete(
     item_id: str,
     user: AuthenticatedUser = Depends(get_current_user),
 ):
-    _get_user_plaid_item(
+    item = _get_user_plaid_item(
         user.user_id,
         item_id,
         allowed_statuses=("reauth_required",),
@@ -1378,6 +1378,26 @@ def reconnect_complete(
             status_code=503,
             detail="The reconnected institution status could not be updated.",
         ) from error
+    
+    # Register webhook if one is configured and the Item environment matches the server
+    if PLAID_WEBHOOK_URL:
+        item_environment = item.get("environment", "").lower()
+        server_environment = PLAID_ENV.lower()
+        
+        if item_environment == server_environment:
+            try:
+                _call_plaid(
+                    item_webhook_update,
+                    item["access_token"],
+                    PLAID_WEBHOOK_URL,
+                    item["environment"],
+                )
+            except ApiException as error:
+                # Log the webhook registration failure but don't block the reconnection
+                logger.warning(
+                    f"Failed to register webhook for reconnected Item {item_id}: {error}"
+                )
+    
     imported = simple_transactions(item_id=item_id, user=user)
     return {
         "imported_count": len(imported),

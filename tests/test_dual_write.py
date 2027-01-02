@@ -194,6 +194,7 @@ class DualWriteTests(unittest.TestCase):
         self.assertIn("could not be committed", raised.exception.detail)
 
     @patch("app.main.PLAID_ENV", "sandbox")
+    @patch("app.main.PLAID_WEBHOOK_URL", "https://example.com/webhook/plaid")
     def test_create_link_token_uses_authenticated_user_id(self):
         with patch.object(
             main,
@@ -203,7 +204,7 @@ class DualWriteTests(unittest.TestCase):
             response = main.link_token(USER)
 
         self.assertEqual(response, {"link_token": "short-lived-link-token"})
-        create_token.assert_called_once_with(USER_ID, "sandbox", "")
+        create_token.assert_called_once_with(USER_ID, "sandbox", "https://example.com/webhook/plaid")
 
     def test_plaid_link_and_item_routes_require_authentication(self):
         client = TestClient(main.app)
